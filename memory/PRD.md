@@ -1,46 +1,32 @@
 # AI Memory System - PRD
 
 ## Original Problem Statement
-Build a full-stack AI memory system with visual execution tracing, similar to n8n, designed for developers to understand how AI memory works in real time. Later expanded with developer dashboard for multi-user agent integration.
+Build a full-stack AI memory system with visual execution tracing, similar to n8n. Extended with developer dashboard, API integration, and CLI/MCP hook for Claude Code & Emergent.
 
 ## Architecture
-- **Frontend**: React + React Flow + Shadcn UI + Tailwind CSS
-- **Backend**: FastAPI (Python)
-- **Database**: MongoDB (chat history, executions, sessions, users, api_keys) + Redis (memory metadata)
+- **Frontend**: React + React Flow + Shadcn UI + Tailwind CSS (3 pages: Chat, Dashboard, Docs)
+- **Backend**: FastAPI (Python) with V1 API endpoints
+- **Database**: MongoDB + Redis (supervisor-managed)
 - **AI**: OpenAI GPT-4o-mini via Emergent LLM key
-- **Vector Store**: Simulated Pinecone (keyword similarity)
+- **Integration**: MCP server + CLI tool + REST API
 
 ## What's Been Implemented
 
 ### Phase 1 — Core Platform
-- [x] Chat Interface with optimistic updates, session management
-- [x] 7-node execution pipeline visualization (React Flow)
-- [x] Memory Inspector with score bars, thumbs up/down feedback
-- [x] Live Score Simulator with sliders and threshold (0.42)
-- [x] Session management (create, switch, delete, auto-name)
+- Chat Interface, 7-node execution pipeline, Memory Inspector, Score Simulator, Session management
 
-### Phase 2 — Developer Dashboard + API Integration
-- [x] Navigation sidebar (Chat ↔ Dashboard)
-- [x] Developer Dashboard at /dashboard with:
-  - Stats cards (Users, Memories, Chats, Executions, API Keys, API Calls, Sessions)
-  - User list with search/filter
-  - Per-user detail: memory timeline, chat history, execution traces
-- [x] API Key management (create, list, revoke)
-- [x] V1 Integration endpoints (API key protected):
-  - POST /api/v1/memories — store memories for any user
-  - POST /api/v1/chat — chat with full pipeline for any user
-  - GET /api/v1/users/{user_id}/memories — get user memories
-- [x] Integration code snippets in dashboard
-- [x] Flexible user identification (any string ID)
+### Phase 2 — Developer Dashboard
+- Stats cards, User list with search, Per-user detail (memories, chats, traces)
+- API Key management (create, list, revoke)
+- V1 Integration endpoints (memories, chat, user data)
 
-## Prioritized Backlog
-### P1
-- Real Pinecone integration for production vector search
-- WebSocket/SSE for real-time pipeline animation
-- Redis persistence (RDB/AOF)
+### Phase 3 — Memory Hook (CLI + MCP)
+- Downloadable Python CLI tool (memory_hook.py)
+- MCP server for Claude Code (memory_get_context, memory_store, memory_recall, memory_process_turn)
+- Hook API endpoints: POST /api/v1/hook/context, POST /api/v1/hook/process, GET /api/v1/hook/install
+- Integration Docs page at /docs with tabbed guides (Claude Code, Emergent, CLI, REST API)
+- System prompt injection: memories formatted as context prefix
 
-### P2
-- User metadata (name, email, tags)
-- Memory export/import
-- Usage analytics and rate limiting
-- Webhook notifications for memory events
+## Backlog
+- P1: Real Pinecone integration, Redis persistence, rate limiting
+- P2: User metadata, memory export/import, webhook notifications
