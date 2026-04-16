@@ -144,7 +144,23 @@ function ApiKeyManager() {
     };
 
     const copyKey = () => {
-        navigator.clipboard.writeText(createdKey);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(createdKey).catch(() => {
+                const el = document.createElement('textarea');
+                el.value = createdKey;
+                document.body.appendChild(el);
+                el.select();
+                document.execCommand('copy');
+                document.body.removeChild(el);
+            });
+        } else {
+            const el = document.createElement('textarea');
+            el.value = createdKey;
+            document.body.appendChild(el);
+            el.select();
+            document.execCommand('copy');
+            document.body.removeChild(el);
+        }
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
     };
