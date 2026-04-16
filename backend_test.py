@@ -736,6 +736,175 @@ class AIMemorySystemTester:
         
         return False
 
+    # ── NEW HOOK ENDPOINTS TESTS ──────────────────────────────────────
+
+    def test_hook_endpoints_without_api_key(self):
+        """Test hook endpoints reject requests without API key (401)"""
+        # Test POST /api/v1/hook/context without API key
+        success, response = self.run_test(
+            "Hook Context - No API Key",
+            "POST",
+            "v1/hook/context",
+            401,
+            data={"user_id": "test_user", "message": "Hello", "max_memories": 10}
+        )
+        
+        if not success:
+            return False
+
+        # Test POST /api/v1/hook/process without API key
+        success, response = self.run_test(
+            "Hook Process - No API Key",
+            "POST",
+            "v1/hook/process",
+            401,
+            data={"user_id": "test_user", "message": "Hello", "response": "Hi there!"}
+        )
+        
+        return success
+
+    def test_hook_install_endpoint(self):
+        """Test GET /api/v1/hook/install returns downloadable Python script"""
+        success, response = self.run_test(
+            "Hook Install Script Download",
+            "GET",
+            "v1/hook/install",
+            200
+        )
+        
+        if success:
+            # Check if response contains Python script content
+            if isinstance(response, str) and "#!/usr/bin/env python3" in response:
+                print("   ✅ Hook script contains Python shebang")
+                if "Memory Hook" in response and "MCP Server" in response:
+                    print("   ✅ Hook script contains expected content")
+                    if "def main():" in response:
+                        print("   ✅ Hook script has main function")
+                        return True
+                    else:
+                        print("   ❌ Hook script missing main function")
+                else:
+                    print("   ❌ Hook script missing expected content")
+            else:
+                print("   ❌ Hook script doesn't appear to be valid Python")
+                print(f"   Response preview: {str(response)[:100]}...")
+        
+        return False
+
+    def test_hook_context_endpoint(self):
+        """Test POST /api/v1/hook/context with valid API key"""
+        if not self.test_api_key:
+            print("⚠️  Skipping hook context test - no API key available")
+            return True
+
+        headers = {"X-API-Key": self.test_api_key}
+        test_user_id = f"hook_test_user_{int(time.time())}"
+
+        # First store some memories for this user
+        success, response = self.run_test(
+            "Store Memories for Hook Context Test",
+            "POST",
+            "v1/memories",
+            200,
+            data={"user_id": test_user_id, "memories": ["User loves Python programming", "User works on AI projects"]},
+            headers=headers
+        )
+        
+        if not success:
+            print("   Failed to store memories for hook context test")
+            return False
+
+        # Test hook context endpoint
+        success, response = self.run_test(
+            "Hook Context - Get Memory Context",
+            "POST",
+            "v1/hook/context",
+            200,
+            data={"user_id": test_user_id, "message": "Help me with Python", "max_memories": 10},
+            headers=headers
+        )
+        
+        if not success:
+            return False
+            
+        if isinstance(response, dict):
+            required_fields = ["context", "memories_used", "memories_available", "memories_filtered"]
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if not missing_fields:
+                print(f"   Context length: {len(response['context'])} chars")
+                print(f"   Memories used: {len(response['memories_used'])}")
+                print(f"   Memories available: {response['memories_available']}")
+                print(f"   Memories filtered: {response['memories_filtered']}")
+                
+                # Check if context contains memory information
+                if response['context'] and "[Memory Context" in response['context']:
+                    print("   ✅ Context contains memory information")
+                    return True
+                elif not response['context']:
+                    print("   ⚠️  No context returned (may be expected if no relevant memories)")
+                    return True
+                else:
+                    print("   ❌ Context doesn't contain expected memory format")
+                    print(f"   Context preview: {response['context'][:100]}...")
+            else:
+                print(f"   Missing hook context fields: {missing_fields}")
+
+        return False
+
+    def test_hook_process_endpoint(self):
+        """Test POST /api/v1/hook/process with valid API key"""
+        if not self.test_api_key:
+            print("⚠️  Skipping hook process test - no API key available")
+            return True
+
+        headers = {"X-API-Key": self.test_api_key}
+        test_user_id = f"hook_process_user_{int(time.time())}"
+
+        # Test hook process endpoint
+        success, response = self.run_test(
+            "Hook Process - Extract Memories",
+            "POST",
+            "v1/hook/process",
+            200,
+            data={
+                "user_id": test_user_id, 
+                "message": "I just started learning React and I love functional components", 
+                "response": "That's great! Functional components with hooks are the modern way to write React."
+            },
+            headers=headers
+        )
+        
+        if not success:
+            return False
+            
+        if isinstance(response, dict):
+            required_fields = ["extracted", "stored_count", "memories"]
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if not missing_fields:
+                print(f"   Extracted memories: {response['extracted']}")
+                print(f"   Stored count: {response['stored_count']}")
+                print(f"   Stored memories: {len(response['memories'])}")
+                
+                # Check if memories were extracted and stored
+                if response['stored_count'] > 0:
+                    print("   ✅ Memories successfully extracted and stored")
+                    
+                    # Verify the memories contain relevant information
+                    for memory in response['memories']:
+                        if 'React' in memory.get('text', '') or 'functional' in memory.get('text', ''):
+                            print(f"   ✅ Extracted relevant memory: {memory['text'][:50]}...")
+                            break
+                    return True
+                else:
+                    print("   ⚠️  No memories extracted (may be expected for some conversations)")
+                    return True
+            else:
+                print(f"   Missing hook process fields: {missing_fields}")
+
+        return False
+
 def main():
     print("🚀 Starting AI Memory System Backend Tests")
     print("=" * 50)
@@ -752,7 +921,7 @@ def main():
         tester.test_memory_feedback_specific,
         tester.test_execution_trace,
         tester.test_chat_history,
-        # New dashboard and V1 API tests
+        # Dashboard and V1 API tests
         tester.test_dashboard_stats,
         tester.test_dashboard_users,
         tester.test_dashboard_users_search,
@@ -760,6 +929,11 @@ def main():
         tester.test_v1_endpoints_without_api_key,
         tester.test_v1_endpoints_with_api_key,
         tester.test_dashboard_user_detail,
+        # New hook endpoints tests
+        tester.test_hook_endpoints_without_api_key,
+        tester.test_hook_install_endpoint,
+        tester.test_hook_context_endpoint,
+        tester.test_hook_process_endpoint,
         tester.test_api_key_revocation,
     ]
     

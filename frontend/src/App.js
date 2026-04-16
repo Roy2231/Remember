@@ -1,34 +1,38 @@
-import { useState } from 'react';
 import '@/App.css';
 import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import ChatView from '@/components/ChatView';
 import DeveloperDashboard from '@/components/DeveloperDashboard';
-import { MessageSquare, LayoutDashboard } from 'lucide-react';
+import IntegrationDocs from '@/components/IntegrationDocs';
+import { MessageSquare, LayoutDashboard, BookOpen } from 'lucide-react';
 
 function NavSidebar() {
     const navigate = useNavigate();
     const location = useLocation();
-    const isChat = location.pathname === '/';
-    const isDashboard = location.pathname === '/dashboard';
+    const path = location.pathname;
+
+    const navItems = [
+        { path: '/', icon: MessageSquare, label: 'Chat Playground', testId: 'nav-chat' },
+        { path: '/dashboard', icon: LayoutDashboard, label: 'Developer Dashboard', testId: 'nav-dashboard' },
+        { path: '/docs', icon: BookOpen, label: 'Integration Docs', testId: 'nav-docs' },
+    ];
 
     return (
         <div className="w-11 h-full bg-zinc-950 border-r border-zinc-800 flex flex-col items-center py-3 gap-1 shrink-0" data-testid="nav-sidebar">
-            <button
-                onClick={() => navigate('/')}
-                className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${isChat ? 'bg-zinc-800 text-zinc-200' : 'text-zinc-600 hover:text-zinc-400 hover:bg-zinc-900'}`}
-                data-testid="nav-chat"
-                title="Chat Playground"
-            >
-                <MessageSquare size={16} />
-            </button>
-            <button
-                onClick={() => navigate('/dashboard')}
-                className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${isDashboard ? 'bg-zinc-800 text-zinc-200' : 'text-zinc-600 hover:text-zinc-400 hover:bg-zinc-900'}`}
-                data-testid="nav-dashboard"
-                title="Developer Dashboard"
-            >
-                <LayoutDashboard size={16} />
-            </button>
+            {navItems.map(item => (
+                <button
+                    key={item.path}
+                    onClick={() => navigate(item.path)}
+                    className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
+                        path === item.path
+                            ? 'bg-zinc-800 text-zinc-200'
+                            : 'text-zinc-600 hover:text-zinc-400 hover:bg-zinc-900'
+                    }`}
+                    data-testid={item.testId}
+                    title={item.label}
+                >
+                    <item.icon size={16} />
+                </button>
+            ))}
         </div>
     );
 }
@@ -40,6 +44,7 @@ function AppLayout() {
             <Routes>
                 <Route path="/" element={<ChatView />} />
                 <Route path="/dashboard" element={<DeveloperDashboard />} />
+                <Route path="/docs" element={<IntegrationDocs />} />
             </Routes>
         </div>
     );

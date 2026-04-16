@@ -550,6 +550,91 @@ async def revoke_api_key(key_id: str):
     return {"success": True}
 
 
+# ── Hook Endpoints (for CLI / MCP integration) ────────────────────
+
+class HookContextRequest(BaseModel):
+    user_id: str
+    message: str
+    max_memories: int = 10
+
+
+class HookProcessRequest(BaseModel):
+    user_id: str
+    message: str
+    response: str
+
+
+@api_router.post("/v1/hook/context", dependencies=[Depends(validate_api_key)])
+async def hook_get_context(request: HookContextRequest):
+    """Return memory-augmented system prompt for a message."""
+    # Retrieve and score memories for this user
+    user_mems = memory_system.get_memories_for_user(request.user_id)
+    active_mems = [m for m in user_mems if m.get("active", True)]
+
+    # Also do keyword retrieval
+    retrieved = await memory_system.retrieve_memories(request.message)
+    retrieved_ids = {m["id"] for m in retrieved}
+    for um in active_mems:
+        if um["id"] not in retrieved_ids:
+            um["similarity"] = 0.05
+            retrieved.append(um)
+
+    # Score relevance
+    scored = await memory_system.score_relevance(request.message, retrieved[:request.max_memories])
+
+    # Filter by threshold
+    passed, filtered_out = await memory_system.filter_by_threshold(scored)
+
+    # Build system prompt prefix
+    if passed:
+        lines = ["[Memory Context - The following are known facts about this user:]"]
+        for m in passed:
+            lines.append(f"- {m['text']} (confidence: {m.get('final_score', 0):.2f})")
+        lines.append("[End Memory Context]")
+        context_prompt = "\n".join(lines)
+    else:
+        context_prompt = ""
+
+    return {
+        "context": context_prompt,
+        "memories_used": [{"id": m["id"], "text": m["text"], "score": round(m.get("final_score", 0), 3)} for m in passed],
+        "memories_available": len(active_mems),
+        "memories_filtered": len(filtered_out),
+    }
+
+
+@api_router.post("/v1/hook/process", dependencies=[Depends(validate_api_key)])
+async def hook_process_turn(request: HookProcessRequest):
+    """Extract and store memories from a conversation turn."""
+    extracted = await memory_system.extract_memories(request.message, request.response)
+    stored = await memory_system.store_memories(extracted, user_id=request.user_id)
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.users.update_one(
+        {"user_id": request.user_id},
+        {"$set": {"last_seen": now}, "$setOnInsert": {"first_seen": now, "user_id": request.user_id},
+         "$inc": {"memory_count": len(stored)}},
+        upsert=True
+    )
+
+    return {
+        "extracted": extracted,
+        "stored_count": len(stored),
+        "memories": [{"id": s["id"], "text": s["text"]} for s in stored],
+    }
+
+
+@api_router.get("/v1/hook/install")
+async def get_hook_script():
+    """Download the memory hook CLI/MCP script."""
+    from fastapi.responses import PlainTextResponse
+    script_path = ROOT_DIR / "static" / "memory_hook.py"
+    if not script_path.exists():
+        raise HTTPException(status_code=404, detail="Hook script not found")
+    return PlainTextResponse(content=script_path.read_text(), media_type="text/x-python",
+                             headers={"Content-Disposition": "attachment; filename=memory_hook.py"})
+
+
 app.include_router(api_router)
 
 app.add_middleware(
