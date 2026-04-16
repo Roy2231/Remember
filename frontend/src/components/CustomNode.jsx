@@ -13,15 +13,15 @@ const nodeIcons = {
 };
 
 const statusColors = {
-    pending: 'border-zinc-700 bg-zinc-900/60',
-    running: 'border-blue-500/60 bg-zinc-900 node-running',
-    complete: 'border-zinc-700 bg-zinc-900 node-complete',
+    pending: 'border-zinc-800 bg-zinc-950',
+    running: 'border-yellow-400/40 bg-zinc-950 node-running',
+    complete: 'border-zinc-800 bg-zinc-950 node-complete',
 };
 
 const statusDotColors = {
-    pending: 'bg-zinc-600',
-    running: 'bg-blue-400 animate-pulse',
-    complete: 'bg-emerald-400',
+    pending: 'bg-zinc-700',
+    running: 'bg-yellow-400 animate-pulse',
+    complete: 'bg-green-400',
 };
 
 const CustomNode = memo(({ data }) => {
@@ -33,7 +33,7 @@ const CustomNode = memo(({ data }) => {
     return (
         <div
             data-testid={`flow-node-${data.nodeId}`}
-            className={`relative border rounded-md p-3 min-w-[200px] max-w-[220px] transition-all duration-300 ${borderClass} ${isSelected ? 'ring-1 ring-blue-500 ring-offset-0' : ''}`}
+            className={`relative border rounded-sm p-3 min-w-[200px] max-w-[220px] transition-all duration-200 ${borderClass} ${isSelected ? 'ring-1 ring-yellow-400 ring-offset-0' : ''}`}
         >
             {type !== 'input' && (
                 <Handle type="target" position={Position.Top} className="!bg-zinc-600 !border-zinc-500 !w-2 !h-2" />

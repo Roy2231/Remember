@@ -1,89 +1,32 @@
-/* Animations */
+/* Animations — Remember theme */
 @keyframes pulse-border {
-    0%, 100% { border-color: hsl(220 70% 50% / 0.3); }
-    50% { border-color: hsl(220 70% 50% / 0.8); }
+    0%, 100% { border-color: rgba(250, 204, 21, 0.2); box-shadow: 0 0 0 0 rgba(250, 204, 21, 0); }
+    50% { border-color: rgba(250, 204, 21, 0.6); box-shadow: 0 0 15px rgba(250, 204, 21, 0.15); }
 }
 
 @keyframes fade-in {
-    from { opacity: 0; transform: translateY(6px); }
+    from { opacity: 0; transform: translateY(4px); }
     to { opacity: 1; transform: translateY(0); }
 }
 
 @keyframes slide-in-right {
-    from { opacity: 0; transform: translateX(12px); }
+    from { opacity: 0; transform: translateX(8px); }
     to { opacity: 1; transform: translateX(0); }
 }
 
-@keyframes node-glow {
-    0%, 100% { box-shadow: 0 0 0 0 hsl(220 70% 50% / 0); }
-    50% { box-shadow: 0 0 12px 2px hsl(220 70% 50% / 0.25); }
-}
+.animate-fade-in { animation: fade-in 0.2s ease-out forwards; }
+.animate-slide-in { animation: slide-in-right 0.2s ease-out forwards; }
 
-.animate-fade-in {
-    animation: fade-in 0.3s ease-out forwards;
-}
+.node-running { animation: pulse-border 1.2s ease-in-out infinite; }
+.node-complete { animation: fade-in 0.15s ease-out; }
 
-.animate-slide-in {
-    animation: slide-in-right 0.3s ease-out forwards;
-}
+.score-bar { position: relative; height: 3px; overflow: hidden; }
+.score-bar-fill { height: 100%; transition: width 0.3s ease-out; }
 
-.node-running {
-    animation: pulse-border 1.2s ease-in-out infinite, node-glow 1.2s ease-in-out infinite;
-}
+.chat-msg { animation: fade-in 0.2s ease-out; }
+.node-data-panel { animation: slide-in-right 0.15s ease-out; }
+.memory-item { transition: background-color 0.1s ease; }
 
-.node-complete {
-    animation: fade-in 0.2s ease-out;
-}
-
-/* Score bar */
-.score-bar {
-    position: relative;
-    height: 4px;
-    border-radius: 2px;
-    overflow: hidden;
-}
-
-.score-bar-fill {
-    height: 100%;
-    border-radius: 2px;
-    transition: width 0.4s ease-out;
-}
-
-/* Threshold line */
-.threshold-marker {
-    position: absolute;
-    top: -2px;
-    bottom: -2px;
-    width: 2px;
-    background: hsl(43 74% 66%);
-    z-index: 2;
-}
-
-/* Chat message animations */
-.chat-msg {
-    animation: fade-in 0.25s ease-out;
-}
-
-/* Node data panel */
-.node-data-panel {
-    animation: slide-in-right 0.2s ease-out;
-}
-
-/* Memory item hover */
-.memory-item {
-    transition: background-color 0.15s ease;
-}
-
-/* Edge animation override */
-.react-flow__edge-path {
-    stroke-width: 1.5;
-}
-
-.react-flow__edge.animated path {
-    stroke-dasharray: 5;
-    animation: dash 0.5s linear infinite;
-}
-
-@keyframes dash {
-    to { stroke-dashoffset: -10; }
-}
+.react-flow__edge-path { stroke-width: 1.5; }
+.react-flow__edge.animated path { stroke-dasharray: 5; animation: dash 0.5s linear infinite; }
+@keyframes dash { to { stroke-dashoffset: -10; } }

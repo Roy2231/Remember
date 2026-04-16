@@ -88,10 +88,10 @@ export default function MemoryInspector({ memories, onDelete, onToggle, onFeedba
                             </div>
 
                             <div className="space-y-1">
-                                <ScoreBar value={mem.relevance} color="bg-blue-500" label="relevance" />
-                                <ScoreBar value={mem.recency} color="bg-emerald-500" label="recency" />
-                                <ScoreBar value={mem.frequency} color="bg-violet-500" label="frequency" />
-                                <ScoreBar value={mem.feedback} color="bg-amber-500" label="feedback" />
+                                <ScoreBar value={mem.relevance} color={mem.relevance >= 0.6 ? 'bg-green-400' : mem.relevance >= 0.3 ? 'bg-yellow-400' : 'bg-red-400'} label="relevance" />
+                                <ScoreBar value={mem.recency} color={mem.recency >= 0.6 ? 'bg-green-400' : mem.recency >= 0.3 ? 'bg-yellow-400' : 'bg-red-400'} label="recency" />
+                                <ScoreBar value={mem.frequency} color={mem.frequency >= 0.3 ? 'bg-green-400' : mem.frequency >= 0.1 ? 'bg-yellow-400' : 'bg-red-400'} label="frequency" />
+                                <ScoreBar value={mem.feedback} color={mem.feedback >= 0.6 ? 'bg-green-400' : mem.feedback >= 0.3 ? 'bg-yellow-400' : 'bg-red-400'} label="feedback" />
                             </div>
 
                             <div className="flex items-center justify-between mt-2">

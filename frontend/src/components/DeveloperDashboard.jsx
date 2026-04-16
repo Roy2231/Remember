@@ -283,8 +283,8 @@ export default function DeveloperDashboard() {
             {/* Stats Row */}
             <div className="p-4 pb-0 border-b border-zinc-800">
                 <div className="flex items-center gap-2 mb-3">
-                    <Shield size={16} className="text-blue-400" />
-                    <h1 className="text-lg font-heading font-semibold text-zinc-100">Developer Dashboard</h1>
+                    <Shield size={16} className="text-yellow-400" />
+                    <h1 className="text-lg font-heading font-medium text-zinc-100">Developer Dashboard</h1>
                 </div>
                 {stats && (
                     <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3 mb-4">

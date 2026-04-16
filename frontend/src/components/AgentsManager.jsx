@@ -3,131 +3,205 @@ import axios from 'axios';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Bot, Plus, Trash2, Key, Copy, Check, Activity } from 'lucide-react';
+import { Bot, Plus, Trash2, Key, Copy, Check, Activity, ChevronRight, Database, Users } from 'lucide-react';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
+
+const CATEGORIES = [
+    { id: 'sales', label: 'Sales', desc: 'High recency weight for deal context' },
+    { id: 'customer_chatbot', label: 'Customer Chatbot', desc: 'High feedback weight for quality' },
+    { id: 'education', label: 'Education', desc: 'High frequency weight for learning patterns' },
+    { id: 'research', label: 'Research', desc: 'High relevance weight for accuracy' },
+    { id: 'general', label: 'General', desc: 'Balanced scoring weights' },
+];
+
+const CATEGORY_COLORS = {
+    sales: 'text-yellow-400 border-yellow-400/30',
+    customer_chatbot: 'text-green-400 border-green-400/30',
+    education: 'text-blue-400 border-blue-400/30',
+    research: 'text-violet-400 border-violet-400/30',
+    general: 'text-zinc-400 border-zinc-600',
+};
 
 export default function AgentsManager() {
     const [agents, setAgents] = useState([]);
     const [newName, setNewName] = useState('');
     const [newDesc, setNewDesc] = useState('');
+    const [newCategory, setNewCategory] = useState('general');
+    const [customCategory, setCustomCategory] = useState('');
     const [copiedKey, setCopiedKey] = useState(null);
+    const [selectedAgent, setSelectedAgent] = useState(null);
+    const [agentDetail, setAgentDetail] = useState(null);
 
     const fetchAgents = useCallback(async () => {
-        try {
-            const res = await axios.get(`${API}/agents`, { withCredentials: true });
-            setAgents(res.data);
-        } catch (e) { console.error(e); }
+        try { const res = await axios.get(`${API}/agents`); setAgents(res.data); } catch (e) { console.error(e); }
     }, []);
 
     useEffect(() => { fetchAgents(); }, [fetchAgents]);
 
+    const fetchAgentDetail = useCallback(async (id) => {
+        try { const res = await axios.get(`${API}/agents/${id}`); setAgentDetail(res.data); } catch (e) { console.error(e); }
+    }, []);
+
+    useEffect(() => { if (selectedAgent) fetchAgentDetail(selectedAgent); else setAgentDetail(null); }, [selectedAgent, fetchAgentDetail]);
+
     const handleCreate = async () => {
         if (!newName.trim()) return;
+        const category = newCategory === 'custom' && customCategory.trim() ? customCategory.trim().toLowerCase().replace(/\s+/g, '_') : newCategory;
         try {
-            await axios.post(`${API}/agents`, { name: newName.trim(), description: newDesc.trim() }, { withCredentials: true });
-            setNewName('');
-            setNewDesc('');
+            await axios.post(`${API}/agents`, { name: newName.trim(), description: newDesc.trim(), category });
+            setNewName(''); setNewDesc(''); setNewCategory('general'); setCustomCategory('');
             fetchAgents();
         } catch (e) { console.error(e); }
     };
 
     const handleDelete = async (id) => {
-        try {
-            await axios.delete(`${API}/agents/${id}`, { withCredentials: true });
-            fetchAgents();
-        } catch (e) { console.error(e); }
+        try { await axios.delete(`${API}/agents/${id}`); fetchAgents(); if (selectedAgent === id) { setSelectedAgent(null); } } catch (e) { console.error(e); }
     };
 
     const copyKey = (key) => {
-        const el = document.createElement('textarea');
-        el.value = key;
-        document.body.appendChild(el);
-        el.select();
-        document.execCommand('copy');
-        document.body.removeChild(el);
-        setCopiedKey(key);
-        setTimeout(() => setCopiedKey(null), 2000);
+        const el = document.createElement('textarea'); el.value = key; document.body.appendChild(el); el.select(); document.execCommand('copy'); document.body.removeChild(el);
+        setCopiedKey(key); setTimeout(() => setCopiedKey(null), 2000);
     };
 
     return (
-        <ScrollArea className="h-full" data-testid="agents-manager">
-            <div className="max-w-3xl mx-auto p-6 space-y-6">
-                <div>
-                    <div className="flex items-center gap-2 mb-1">
-                        <Bot size={16} className="text-cyan-400" />
-                        <h2 className="text-sm font-heading font-semibold text-zinc-200">Agents</h2>
+        <div className="flex h-full" data-testid="agents-manager">
+            {/* Left: Agent list */}
+            <div className="w-[340px] h-full border-r border-zinc-800 flex flex-col shrink-0">
+                <div className="p-4 border-b border-zinc-800">
+                    <p className="text-xs font-mono uppercase tracking-[0.2em] text-zinc-500 mb-3">Create Agent</p>
+                    <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="Agent name"
+                        className="w-full bg-black border border-zinc-800 px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-yellow-400 rounded-sm mb-2"
+                        data-testid="agent-name-input" />
+                    <input value={newDesc} onChange={e => setNewDesc(e.target.value)} placeholder="Description"
+                        className="w-full bg-black border border-zinc-800 px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-yellow-400 rounded-sm mb-2"
+                        data-testid="agent-desc-input" />
+                    <div className="flex flex-wrap gap-1 mb-2">
+                        {CATEGORIES.map(c => (
+                            <button key={c.id} onClick={() => setNewCategory(c.id)}
+                                className={`text-[10px] px-2 py-1 border rounded-sm font-mono transition-colors ${newCategory === c.id ? 'border-yellow-400 text-yellow-400 bg-yellow-400/10' : 'border-zinc-800 text-zinc-500 hover:border-zinc-600'}`}
+                                data-testid={`category-${c.id}`}>
+                                {c.label}
+                            </button>
+                        ))}
+                        <button onClick={() => setNewCategory('custom')}
+                            className={`text-[10px] px-2 py-1 border rounded-sm font-mono transition-colors ${newCategory === 'custom' ? 'border-yellow-400 text-yellow-400 bg-yellow-400/10' : 'border-zinc-800 text-zinc-500 hover:border-zinc-600'}`}
+                            data-testid="category-custom">
+                            + Custom
+                        </button>
                     </div>
-                    <p className="text-xs text-zinc-500">Create agents with isolated memory pools. Each agent gets its own API key.</p>
-                </div>
-
-                {/* Create agent */}
-                <div className="bg-zinc-900/50 border border-zinc-800 rounded-md p-4 space-y-3">
-                    <input
-                        value={newName}
-                        onChange={e => setNewName(e.target.value)}
-                        placeholder="Agent name (e.g. Support Bot)"
-                        className="w-full bg-zinc-900 border border-zinc-800 rounded-md px-3 py-2 text-xs text-zinc-300 placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-zinc-600"
-                        data-testid="agent-name-input"
-                    />
-                    <input
-                        value={newDesc}
-                        onChange={e => setNewDesc(e.target.value)}
-                        placeholder="Description (optional)"
-                        className="w-full bg-zinc-900 border border-zinc-800 rounded-md px-3 py-2 text-xs text-zinc-300 placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-zinc-600"
-                        data-testid="agent-desc-input"
-                    />
+                    {newCategory === 'custom' && (
+                        <input value={customCategory} onChange={e => setCustomCategory(e.target.value)} placeholder="Custom category name"
+                            className="w-full bg-black border border-zinc-800 px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-yellow-400 rounded-sm mb-2"
+                            data-testid="custom-category-input" />
+                    )}
                     <Button size="sm" onClick={handleCreate} disabled={!newName.trim()}
-                        className="bg-zinc-100 text-zinc-900 hover:bg-zinc-300 text-xs px-4" data-testid="create-agent-button">
+                        className="bg-yellow-400 text-black hover:bg-yellow-500 text-xs px-4 rounded-sm w-full" data-testid="create-agent-button">
                         <Plus size={12} className="mr-1" />Create Agent
                     </Button>
                 </div>
 
-                {/* Agent list */}
-                <div className="space-y-3">
-                    {agents.length === 0 && (
-                        <div className="text-center py-8">
-                            <Bot size={24} className="text-zinc-700 mx-auto mb-2" />
-                            <p className="text-xs text-zinc-600">No agents yet. Create one to get started.</p>
-                        </div>
-                    )}
-                    {agents.map(agent => (
-                        <div key={agent.id} className="bg-zinc-900/50 border border-zinc-800 rounded-md p-4" data-testid={`agent-card-${agent.id}`}>
-                            <div className="flex items-start justify-between mb-3">
-                                <div>
-                                    <div className="flex items-center gap-2">
-                                        <Bot size={14} className="text-cyan-400" />
-                                        <span className="text-sm font-medium text-zinc-200">{agent.name}</span>
-                                    </div>
-                                    {agent.description && <p className="text-[10px] text-zinc-500 mt-0.5 ml-5">{agent.description}</p>}
-                                </div>
-                                <button
-                                    onClick={() => handleDelete(agent.id)}
-                                    className="text-zinc-600 hover:text-red-400 p-1 transition-colors"
-                                    data-testid={`delete-agent-${agent.id}`}
-                                >
-                                    <Trash2 size={13} />
-                                </button>
+                <ScrollArea className="flex-1">
+                    {agents.length === 0 ? (
+                        <div className="p-6 text-center"><p className="text-xs text-zinc-600">No agents yet</p></div>
+                    ) : agents.map(a => (
+                        <div key={a.id}
+                            className={`p-3 border-b border-zinc-800/50 cursor-pointer transition-colors ${selectedAgent === a.id ? 'bg-zinc-900' : 'hover:bg-zinc-950'}`}
+                            onClick={() => setSelectedAgent(a.id)}
+                            data-testid={`agent-card-${a.id}`}>
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-medium text-zinc-200">{a.name}</span>
+                                <ChevronRight size={12} className="text-zinc-600" />
                             </div>
-
-                            <div className="flex items-center gap-2 bg-zinc-950 rounded px-3 py-2 mb-2">
-                                <Key size={11} className="text-zinc-600 shrink-0" />
-                                <code className="text-[10px] font-mono text-zinc-400 flex-1 select-all truncate">{agent.api_key}</code>
-                                <button onClick={() => copyKey(agent.api_key)} className="text-zinc-600 hover:text-zinc-300 transition-colors shrink-0"
-                                    data-testid={`copy-agent-key-${agent.id}`}>
-                                    {copiedKey === agent.api_key ? <Check size={11} /> : <Copy size={11} />}
-                                </button>
-                            </div>
-
-                            <div className="flex items-center gap-4 text-[9px] font-mono text-zinc-600">
-                                <span><Activity size={9} className="inline mr-1" />{agent.api_calls || 0} API calls</span>
-                                <span>Created: {new Date(agent.created_at).toLocaleDateString()}</span>
+                            <div className="flex items-center gap-2 mt-1">
+                                <Badge variant="outline" className={`text-[8px] px-1 py-0 rounded-sm font-mono ${CATEGORY_COLORS[a.category] || CATEGORY_COLORS.general}`}>
+                                    {a.category || 'general'}
+                                </Badge>
+                                <span className="text-[9px] font-mono text-zinc-600">{a.api_calls || 0} calls</span>
                             </div>
                         </div>
                     ))}
-                </div>
+                </ScrollArea>
             </div>
-        </ScrollArea>
+
+            {/* Right: Agent detail */}
+            <div className="flex-1 h-full overflow-hidden">
+                {!selectedAgent ? (
+                    <div className="flex-1 h-full flex items-center justify-center">
+                        <div className="text-center">
+                            <Bot size={24} className="text-zinc-800 mx-auto mb-2" />
+                            <p className="text-sm text-zinc-600">Select an agent to view details</p>
+                        </div>
+                    </div>
+                ) : !agentDetail ? (
+                    <div className="flex-1 h-full flex items-center justify-center"><p className="text-xs text-zinc-500">Loading...</p></div>
+                ) : (
+                    <ScrollArea className="h-full">
+                        <div className="p-6 space-y-6">
+                            {/* Header */}
+                            <div className="flex items-start justify-between">
+                                <div>
+                                    <h2 className="text-lg font-heading font-medium text-zinc-100">{agentDetail.name}</h2>
+                                    {agentDetail.description && <p className="text-xs text-zinc-500 mt-0.5">{agentDetail.description}</p>}
+                                    <Badge variant="outline" className={`text-[9px] px-1.5 py-0 rounded-sm font-mono mt-2 ${CATEGORY_COLORS[agentDetail.category] || CATEGORY_COLORS.general}`}>
+                                        {agentDetail.category || 'general'}
+                                    </Badge>
+                                </div>
+                                <button onClick={() => handleDelete(agentDetail.id)} className="text-zinc-600 hover:text-red-400 p-1 transition-colors" data-testid={`delete-agent-${agentDetail.id}`}>
+                                    <Trash2 size={14} />
+                                </button>
+                            </div>
+
+                            {/* Stats grid */}
+                            <div className="grid grid-cols-4 gap-px bg-zinc-800">
+                                {[
+                                    { label: 'MEMORIES', value: agentDetail.memory_count || 0, icon: Database },
+                                    { label: 'USERS', value: agentDetail.user_count || 0, icon: Users },
+                                    { label: 'AVG SCORE', value: agentDetail.avg_score?.toFixed(3) || '0', icon: Activity },
+                                    { label: 'ACTIVE', value: agentDetail.active_memories || 0, icon: Bot },
+                                ].map(s => (
+                                    <div key={s.label} className="bg-zinc-950 p-3">
+                                        <div className="flex items-center gap-1 mb-1">
+                                            <s.icon size={10} className="text-zinc-600" />
+                                            <span className="text-[8px] font-mono uppercase tracking-[0.15em] text-zinc-600">{s.label}</span>
+                                        </div>
+                                        <span className="text-lg font-heading font-medium text-zinc-100">{s.value}</span>
+                                    </div>
+                                ))}
+                            </div>
+
+                            {/* API Key */}
+                            <div>
+                                <p className="text-[8px] font-mono uppercase tracking-[0.15em] text-zinc-600 mb-2">API Key</p>
+                                <div className="flex items-center gap-2 bg-black border border-zinc-800 px-3 py-2">
+                                    <Key size={11} className="text-zinc-600 shrink-0" />
+                                    <code className="text-[10px] font-mono text-zinc-400 flex-1 select-all truncate">{agentDetail.api_key}</code>
+                                    <button onClick={() => copyKey(agentDetail.api_key)} className="text-zinc-600 hover:text-yellow-400 transition-colors shrink-0"
+                                        data-testid={`copy-agent-key-${agentDetail.id}`}>
+                                        {copiedKey === agentDetail.api_key ? <Check size={11} className="text-green-400" /> : <Copy size={11} />}
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Scoring Weights */}
+                            {agentDetail.scoring_weights && (
+                                <div>
+                                    <p className="text-[8px] font-mono uppercase tracking-[0.15em] text-zinc-600 mb-2">Scoring Weights</p>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        {Object.entries(agentDetail.scoring_weights).map(([k, v]) => (
+                                            <div key={k} className="flex items-center justify-between bg-zinc-950 border border-zinc-800 px-3 py-2">
+                                                <span className="text-[10px] font-mono text-zinc-500">{k.replace('_weight', '')}</span>
+                                                <span className="text-xs font-mono font-medium text-zinc-200">{(v * 100).toFixed(0)}%</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </ScrollArea>
+                )}
+            </div>
+        </div>
     );
 }

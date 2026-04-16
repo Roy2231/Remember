@@ -56,6 +56,16 @@ class AuthLogin(BaseModel):
 class AgentCreate(BaseModel):
     name: str
     description: str = ""
+    category: str = "general"
+
+
+AGENT_CATEGORY_DEFAULTS = {
+    "sales": {"relevance_weight": 0.35, "recency_weight": 0.30, "frequency_weight": 0.20, "feedback_weight": 0.15},
+    "customer_chatbot": {"relevance_weight": 0.45, "recency_weight": 0.20, "frequency_weight": 0.15, "feedback_weight": 0.20},
+    "education": {"relevance_weight": 0.40, "recency_weight": 0.15, "frequency_weight": 0.30, "feedback_weight": 0.15},
+    "research": {"relevance_weight": 0.50, "recency_weight": 0.15, "frequency_weight": 0.20, "feedback_weight": 0.15},
+    "general": {"relevance_weight": 0.40, "recency_weight": 0.25, "frequency_weight": 0.20, "feedback_weight": 0.15},
+}
 
 
 @app.on_event("startup")
@@ -233,10 +243,14 @@ async def reset_password(request: ResetPasswordRequest):
 async def create_agent(req: AgentCreate, request: Request):
     user = await get_current_user(request, db)
     raw_key = "ak_" + secrets.token_hex(20)
+    category = req.category if req.category in AGENT_CATEGORY_DEFAULTS else "general"
+    weights = AGENT_CATEGORY_DEFAULTS[category]
     agent = {
         "id": str(uuid.uuid4()),
         "name": req.name,
         "description": req.description,
+        "category": category,
+        "scoring_weights": weights,
         "owner_id": user["id"],
         "api_key": raw_key,
         "memory_count": 0,
@@ -283,6 +297,13 @@ async def get_agent(agent_id: str, request: Request):
     agent = await db.agents.find_one({"id": agent_id, "owner_id": user["id"]}, {"_id": 0})
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found")
+    # Enrich with live stats
+    memories = memory_system.get_memories_for_agent(agent_id)
+    agent["memory_count"] = len(memories)
+    user_ids = set(m.get("user_id", "") for m in memories if m.get("user_id"))
+    agent["user_count"] = len(user_ids)
+    agent["avg_score"] = round(sum(m["final_score"] for m in memories) / len(memories), 3) if memories else 0
+    agent["active_memories"] = sum(1 for m in memories if m.get("active", True))
     return agent
 
 
@@ -381,6 +402,9 @@ async def chat(request: ChatRequest):
     # Node 4: Threshold Filter
     t = datetime.now(timezone.utc)
     passed, filtered_out = await memory_system.filter_by_threshold(scored)
+    # Persist final_score back to Redis for all scored memories
+    for mem in passed + filtered_out:
+        memory_system.redis_client.hset(f'memory:{mem["id"]}', 'final_score', str(round(mem.get('final_score', 0), 4)))
     dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
     nodes.append({
         "id": "threshold_filter",

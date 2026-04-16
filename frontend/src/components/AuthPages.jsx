@@ -76,7 +76,7 @@ export function LoginPage() {
                             className="w-full bg-zinc-900 border border-zinc-800 rounded-md pl-9 pr-3 py-2.5 text-sm text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:ring-1 focus:ring-zinc-600"
                             data-testid="login-password" required />
                     </div>
-                    <Button type="submit" disabled={loading} className="w-full bg-zinc-100 text-zinc-900 hover:bg-zinc-300 py-2.5" data-testid="login-form-submit-button">
+                    <Button type="submit" disabled={loading} className="w-full bg-yellow-400 text-black hover:bg-yellow-500 py-2.5 rounded-sm" data-testid="login-form-submit-button">
                         {loading ? <Loader2 size={14} className="animate-spin mr-2" /> : <ArrowRight size={14} className="mr-2" />}
                         Sign in
                     </Button>

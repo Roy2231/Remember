@@ -6,11 +6,11 @@ import { LoginPage, SignupPage, ForgotPasswordPage, ResetPasswordPage, AuthCallb
 import ChatView from '@/components/ChatView';
 import DeveloperDashboard from '@/components/DeveloperDashboard';
 import IntegrationDocs from '@/components/IntegrationDocs';
-import { FlaskConical, LayoutDashboard, BookOpen, LogOut, Loader2 } from 'lucide-react';
+import { FlaskConical, LayoutDashboard, BookOpen, LogOut, Loader2, Zap } from 'lucide-react';
 
 function ProtectedRoute({ children }) {
     const { user, loading } = useAuth();
-    if (loading) return <div className="h-screen w-full bg-zinc-950 flex items-center justify-center"><Loader2 size={20} className="animate-spin text-zinc-600" /></div>;
+    if (loading) return <div className="h-screen w-full bg-black flex items-center justify-center"><Loader2 size={20} className="animate-spin text-zinc-600" /></div>;
     if (!user) return <Navigate to="/login" replace />;
     return children;
 }
@@ -28,24 +28,29 @@ function NavSidebar() {
     ];
 
     return (
-        <div className="w-11 h-full bg-zinc-950 border-r border-zinc-800 flex flex-col items-center py-3 gap-1 shrink-0" data-testid="nav-sidebar">
+        <div className="w-11 h-full bg-black border-r border-zinc-800 flex flex-col items-center py-3 gap-1 shrink-0" data-testid="nav-sidebar">
+            <div className="w-8 h-8 flex items-center justify-center mb-2">
+                <Zap size={16} className="text-yellow-400" />
+            </div>
             {navItems.map(item => (
                 <button
                     key={item.path}
                     onClick={() => navigate(item.path)}
-                    className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
-                        path === item.path ? 'bg-zinc-800 text-zinc-200' : 'text-zinc-600 hover:text-zinc-400 hover:bg-zinc-900'
+                    className={`w-8 h-8 flex items-center justify-center transition-colors ${
+                        path === item.path
+                            ? 'bg-zinc-900 text-yellow-400 border-l-2 border-yellow-400'
+                            : 'text-zinc-600 hover:text-zinc-400 hover:bg-zinc-950'
                     }`}
                     data-testid={item.testId}
                     title={item.label}
                 >
-                    <item.icon size={16} />
+                    <item.icon size={15} />
                 </button>
             ))}
             <div className="flex-1" />
             <button
                 onClick={async () => { await logout(); navigate('/'); }}
-                className="w-8 h-8 rounded-md flex items-center justify-center text-zinc-700 hover:text-red-400 hover:bg-zinc-900 transition-colors"
+                className="w-8 h-8 flex items-center justify-center text-zinc-700 hover:text-red-400 hover:bg-zinc-950 transition-colors"
                 data-testid="nav-logout"
                 title="Sign out"
             >
@@ -61,10 +66,9 @@ function ProtectedApp({ page }) {
         playground: <ChatView />,
         docs: <IntegrationDocs />,
     };
-
     return (
         <ProtectedRoute>
-            <div className="h-screen w-full flex overflow-hidden bg-zinc-950 text-zinc-50" data-testid="app-root">
+            <div className="h-screen w-full flex overflow-hidden bg-black text-zinc-50" data-testid="app-root">
                 <NavSidebar />
                 {content[page] || <DeveloperDashboard />}
             </div>
@@ -74,10 +78,7 @@ function ProtectedApp({ page }) {
 
 function AppRouter() {
     const location = useLocation();
-    // Check URL fragment for session_id (Google OAuth callback)
-    if (location.hash?.includes('session_id=')) {
-        return <AuthCallback />;
-    }
+    if (location.hash?.includes('session_id=')) return <AuthCallback />;
     return (
         <Routes>
             <Route path="/" element={<WelcomePage />} />

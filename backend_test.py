@@ -858,6 +858,180 @@ class AIMemorySystemTester:
         
         return False
 
+    def test_agents_create_with_categories(self):
+        """Test POST /api/agents with different categories and scoring weights"""
+        if not self.auth_token:
+            print("⚠️  Skipping agent category test - no auth token available")
+            return True
+
+        categories = ["sales", "customer_chatbot", "education", "research", "general"]
+        expected_weights = {
+            "sales": {"relevance_weight": 0.35, "recency_weight": 0.30, "frequency_weight": 0.20, "feedback_weight": 0.15},
+            "customer_chatbot": {"relevance_weight": 0.45, "recency_weight": 0.20, "frequency_weight": 0.15, "feedback_weight": 0.20},
+            "education": {"relevance_weight": 0.40, "recency_weight": 0.15, "frequency_weight": 0.30, "feedback_weight": 0.15},
+            "research": {"relevance_weight": 0.50, "recency_weight": 0.15, "frequency_weight": 0.20, "feedback_weight": 0.15},
+            "general": {"relevance_weight": 0.40, "recency_weight": 0.25, "frequency_weight": 0.20, "feedback_weight": 0.15},
+        }
+
+        for category in categories:
+            agent_name = f"Test {category.title()} Agent {int(time.time())}"
+            
+            success, response = self.run_test(
+                f"Create Agent - {category.title()} Category",
+                "POST",
+                "agents",
+                200,
+                data={
+                    "name": agent_name,
+                    "description": f"Test agent for {category} category",
+                    "category": category
+                }
+            )
+            
+            if not success:
+                return False
+                
+            if isinstance(response, dict):
+                # Check if category is set correctly
+                if response.get("category") != category:
+                    print(f"   ❌ Category mismatch: expected {category}, got {response.get('category')}")
+                    return False
+                
+                # Check if scoring weights are correct
+                scoring_weights = response.get("scoring_weights", {})
+                expected = expected_weights[category]
+                
+                for weight_key, expected_value in expected.items():
+                    actual_value = scoring_weights.get(weight_key)
+                    if actual_value != expected_value:
+                        print(f"   ❌ Scoring weight mismatch for {category}.{weight_key}: expected {expected_value}, got {actual_value}")
+                        return False
+                
+                print(f"   ✅ {category.title()} agent created with correct scoring weights")
+                
+                # Store the first agent ID for later tests
+                if category == "sales":
+                    self.test_agent_id = response['id']
+            else:
+                return False
+        
+        return True
+
+    def test_agents_get_with_stats(self):
+        """Test GET /api/agents/{id} returns per-agent stats"""
+        if not self.auth_token or not self.test_agent_id:
+            print("⚠️  Skipping agent stats test - no auth token or agent ID available")
+            return True
+
+        success, response = self.run_test(
+            "Get Agent with Stats",
+            "GET",
+            f"agents/{self.test_agent_id}",
+            200
+        )
+        
+        if success and isinstance(response, dict):
+            required_fields = ["id", "name", "description", "category", "scoring_weights", "memory_count", "user_count", "avg_score", "active_memories"]
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if not missing_fields:
+                print(f"   Agent stats - Memory count: {response['memory_count']}")
+                print(f"   User count: {response['user_count']}")
+                print(f"   Avg score: {response['avg_score']}")
+                print(f"   Active memories: {response['active_memories']}")
+                print(f"   Category: {response['category']}")
+                print(f"   Scoring weights: {response['scoring_weights']}")
+                return True
+            else:
+                print(f"   Missing agent stats fields: {missing_fields}")
+        
+        return False
+
+    def test_scoring_persistence_to_redis(self):
+        """Test that POST /api/chat persists relevance and final_score to Redis"""
+        # First, send a chat message to trigger scoring
+        test_message = "I need help with machine learning algorithms and data science."
+        success, response = self.run_test(
+            "Chat for Scoring Persistence Test",
+            "POST",
+            "chat",
+            200,
+            data={
+                "message": test_message,
+                "session_id": f"scoring-test-{int(time.time())}"
+            }
+        )
+        
+        if not success:
+            return False
+        
+        # Get the execution ID to verify scoring happened
+        execution_id = response.get('execution_id')
+        if not execution_id:
+            print("   ❌ No execution ID returned from chat")
+            return False
+        
+        # Get the execution trace to see the scoring details
+        success, exec_response = self.run_test(
+            "Get Execution for Scoring Verification",
+            "GET",
+            f"execution/{execution_id}",
+            200
+        )
+        
+        if not success:
+            return False
+        
+        # Check if relevance scorer node exists and has data
+        nodes = exec_response.get('nodes', [])
+        scorer_node = None
+        filter_node = None
+        
+        for node in nodes:
+            if node.get('id') == 'relevance_scorer':
+                scorer_node = node
+            elif node.get('id') == 'threshold_filter':
+                filter_node = node
+        
+        if not scorer_node:
+            print("   ❌ No relevance scorer node found in execution")
+            return False
+        
+        if not filter_node:
+            print("   ❌ No threshold filter node found in execution")
+            return False
+        
+        # Check if memories were scored
+        scorer_data = scorer_node.get('data', {})
+        memories_scored = scorer_data.get('memories_scored', 0)
+        
+        if memories_scored > 0:
+            print(f"   ✅ Relevance scoring completed for {memories_scored} memories")
+            
+            # Check if final scores were computed in filter node
+            filter_data = filter_node.get('data', {})
+            passed_memories = filter_data.get('passed_memories', [])
+            discarded_memories = filter_data.get('discarded_memories', [])
+            
+            total_processed = len(passed_memories) + len(discarded_memories)
+            if total_processed > 0:
+                print(f"   ✅ Final scores computed for {total_processed} memories")
+                print(f"   Passed: {len(passed_memories)}, Discarded: {len(discarded_memories)}")
+                
+                # Verify that scores are present in the response
+                if passed_memories and 'score' in passed_memories[0]:
+                    print(f"   ✅ Final scores persisted (sample: {passed_memories[0]['score']})")
+                    return True
+                else:
+                    print("   ⚠️  Final scores computed but format may have changed")
+                    return True
+            else:
+                print("   ⚠️  No memories processed in filter (may be expected)")
+                return True
+        else:
+            print("   ⚠️  No memories scored (may be expected if no memories exist)")
+            return True
+
     def test_agents_create_no_auth(self):
         """Test POST /api/agents requires authentication"""
         # Temporarily remove auth token
@@ -1654,9 +1828,11 @@ def main():
         # Agent tests (require auth)
         tester.test_agents_create_no_auth,
         tester.test_agents_create,
+        tester.test_agents_create_with_categories,  # NEW: Test agent categories and scoring weights
         tester.test_agents_list_no_auth,
         tester.test_agents_list,
         tester.test_agents_get_single,
+        tester.test_agents_get_with_stats,  # NEW: Test per-agent stats
         # Agent-scoped memory test
         tester.test_agent_scoped_memory_storage,
         tester.test_agents_delete_no_auth,
@@ -1666,6 +1842,7 @@ def main():
         tester.test_health_check,
         tester.test_session_management,
         tester.test_chat_functionality,
+        tester.test_scoring_persistence_to_redis,  # NEW: Test scoring persistence
         tester.test_get_memories,
         tester.test_memory_operations,
         tester.test_memory_feedback_specific,

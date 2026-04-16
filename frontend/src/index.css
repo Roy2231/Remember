@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -17,31 +17,31 @@ code {
 
 @layer base {
     :root {
-        --background: 240 6% 6%;
-        --foreground: 0 0% 96%;
-        --card: 240 5% 8%;
-        --card-foreground: 0 0% 96%;
-        --popover: 240 5% 8%;
-        --popover-foreground: 0 0% 96%;
-        --primary: 0 0% 96%;
-        --primary-foreground: 240 6% 6%;
-        --secondary: 240 4% 14%;
-        --secondary-foreground: 0 0% 96%;
-        --muted: 240 4% 14%;
-        --muted-foreground: 240 4% 58%;
-        --accent: 240 4% 14%;
-        --accent-foreground: 0 0% 96%;
-        --destructive: 0 62% 50%;
+        --background: 0 0% 0%;
+        --foreground: 240 5% 96%;
+        --card: 240 6% 4%;
+        --card-foreground: 240 5% 96%;
+        --popover: 240 6% 4%;
+        --popover-foreground: 240 5% 96%;
+        --primary: 48 96% 53%;
+        --primary-foreground: 0 0% 0%;
+        --secondary: 240 4% 16%;
+        --secondary-foreground: 240 5% 96%;
+        --muted: 240 4% 16%;
+        --muted-foreground: 240 4% 64%;
+        --accent: 240 4% 16%;
+        --accent-foreground: 240 5% 96%;
+        --destructive: 4 90% 58%;
         --destructive-foreground: 0 0% 98%;
         --border: 240 4% 16%;
         --input: 240 4% 16%;
-        --ring: 240 4% 58%;
-        --chart-1: 220 70% 50%;
-        --chart-2: 160 60% 45%;
-        --chart-3: 30 80% 55%;
-        --chart-4: 280 65% 60%;
-        --chart-5: 340 75% 55%;
-        --radius: 0.375rem;
+        --ring: 48 96% 53%;
+        --chart-1: 48 96% 53%;
+        --chart-2: 142 71% 45%;
+        --chart-3: 4 90% 58%;
+        --chart-4: 217 91% 60%;
+        --chart-5: 262 83% 58%;
+        --radius: 0.125rem;
     }
 }
 
@@ -54,32 +54,9 @@ code {
     }
 }
 
-@layer base {
-    [data-debug-wrapper="true"] {
-        display: contents !important;
-    }
-    [data-debug-wrapper="true"] > * {
-        margin-left: inherit;
-        margin-right: inherit;
-        margin-top: inherit;
-        margin-bottom: inherit;
-        padding-left: inherit;
-        padding-right: inherit;
-        padding-top: inherit;
-        padding-bottom: inherit;
-        column-gap: inherit;
-        row-gap: inherit;
-        gap: inherit;
-        border-left-width: inherit;
-        border-right-width: inherit;
-        border-top-width: inherit;
-        border-bottom-width: inherit;
-    }
-}
-
-/* Font classes */
 .font-heading {
     font-family: 'IBM Plex Sans', sans-serif;
+    font-weight: 500;
 }
 
 .font-mono {
@@ -87,38 +64,23 @@ code {
 }
 
 /* Custom scrollbar */
-::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-}
-::-webkit-scrollbar-track {
-    background: hsl(240 5% 8%);
-}
-::-webkit-scrollbar-thumb {
-    background: hsl(240 4% 20%);
-    border-radius: 3px;
-}
-::-webkit-scrollbar-thumb:hover {
-    background: hsl(240 4% 28%);
-}
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: #000; }
+::-webkit-scrollbar-thumb { background: #27272a; border-radius: 0; }
+::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
 
-/* React Flow overrides */
-.react-flow__background {
-    background-color: hsl(240 6% 6%) !important;
-}
-.react-flow__minimap {
-    background-color: hsl(240 5% 8%) !important;
-}
+/* React Flow overrides — Remember theme */
+.react-flow__background { background-color: #000 !important; }
+.react-flow__minimap { background-color: #09090b !important; }
 .react-flow__controls {
-    background: hsl(240 5% 10%) !important;
-    border: 1px solid hsl(240 4% 16%) !important;
-    border-radius: 6px !important;
+    background: #09090b !important;
+    border: 1px solid #27272a !important;
+    border-radius: 0 !important;
 }
 .react-flow__controls-button {
     background: transparent !important;
-    border-bottom-color: hsl(240 4% 16%) !important;
-    fill: hsl(0 0% 70%) !important;
+    border-bottom-color: #27272a !important;
+    fill: #71717a !important;
+    border-radius: 0 !important;
 }
-.react-flow__controls-button:hover {
-    background: hsl(240 4% 14%) !important;
-}
+.react-flow__controls-button:hover { background: #18181b !important; }
