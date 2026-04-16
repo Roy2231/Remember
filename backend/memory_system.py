@@ -137,11 +137,11 @@ Use these memories naturally in your response when relevant. Don't explicitly me
             logger.warning(f"Memory extraction failed: {e}")
         return []
 
-    async def store_memories(self, memory_texts):
+    async def store_memories(self, memory_texts, user_id=None):
         stored = []
         for text in memory_texts:
             mid = str(uuid.uuid4())
-            self.redis_client.hset(f'memory:{mid}', mapping={
+            mapping = {
                 'text': text,
                 'relevance': '0.5',
                 'recency': '1.0',
@@ -151,10 +151,30 @@ Use these memories naturally in your response when relevant. Don't explicitly me
                 'usage_count': '0',
                 'active': 'true',
                 'created_at': datetime.now(timezone.utc).isoformat()
-            })
+            }
+            if user_id:
+                mapping['user_id'] = user_id
+            self.redis_client.hset(f'memory:{mid}', mapping=mapping)
             self.redis_client.sadd('memories', mid)
+            if user_id:
+                self.redis_client.sadd(f'user:{user_id}:memories', mid)
             stored.append({'id': mid, 'text': text})
         return stored
+
+    def _parse_memory(self, mid, data):
+        return {
+            'id': mid,
+            'text': data.get('text', ''),
+            'user_id': data.get('user_id', ''),
+            'relevance': float(data.get('relevance', 0)),
+            'recency': float(data.get('recency', 0.5)),
+            'frequency': float(data.get('frequency', 0.1)),
+            'feedback': float(data.get('feedback', 0.5)),
+            'final_score': float(data.get('final_score', 0)),
+            'usage_count': int(data.get('usage_count', 0)),
+            'active': data.get('active', 'true') == 'true',
+            'created_at': data.get('created_at', '')
+        }
 
     def get_all_memories(self):
         all_ids = self.redis_client.smembers('memories')
@@ -163,20 +183,29 @@ Use these memories naturally in your response when relevant. Don't explicitly me
             data = self.redis_client.hgetall(f'memory:{mid}')
             if not data:
                 continue
-            memories.append({
-                'id': mid,
-                'text': data.get('text', ''),
-                'relevance': float(data.get('relevance', 0)),
-                'recency': float(data.get('recency', 0.5)),
-                'frequency': float(data.get('frequency', 0.1)),
-                'feedback': float(data.get('feedback', 0.5)),
-                'final_score': float(data.get('final_score', 0)),
-                'usage_count': int(data.get('usage_count', 0)),
-                'active': data.get('active', 'true') == 'true',
-                'created_at': data.get('created_at', '')
-            })
+            memories.append(self._parse_memory(mid, data))
         memories.sort(key=lambda m: m['created_at'], reverse=True)
         return memories
+
+    def get_memories_for_user(self, user_id):
+        mem_ids = self.redis_client.smembers(f'user:{user_id}:memories')
+        memories = []
+        for mid in mem_ids:
+            data = self.redis_client.hgetall(f'memory:{mid}')
+            if data:
+                memories.append(self._parse_memory(mid, data))
+        memories.sort(key=lambda m: m['created_at'], reverse=True)
+        return memories
+
+    def get_all_user_ids(self):
+        """Get all unique user IDs from memories"""
+        all_ids = self.redis_client.smembers('memories')
+        user_ids = set()
+        for mid in all_ids:
+            uid = self.redis_client.hget(f'memory:{mid}', 'user_id')
+            if uid:
+                user_ids.add(uid)
+        return list(user_ids)
 
     def delete_memory(self, memory_id):
         self.redis_client.delete(f'memory:{memory_id}')

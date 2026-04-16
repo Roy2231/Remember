@@ -1,14 +1,15 @@
-from fastapi import FastAPI, APIRouter, HTTPException
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Depends
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
 import uuid
+import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Optional, List
 from memory_system import MemorySystem
 
 ROOT_DIR = Path(__file__).parent
@@ -314,6 +315,239 @@ async def get_chat_history(session_id: Optional[str] = None):
         query["session_id"] = session_id
     messages = await db.chat_messages.find(query, {"_id": 0}).sort("timestamp", 1).to_list(100)
     return messages
+
+
+# ── API Key validation ─────────────────────────────────────────────
+
+async def validate_api_key(request: Request):
+    api_key = request.headers.get("X-API-Key")
+    if not api_key:
+        raise HTTPException(status_code=401, detail="API key required in X-API-Key header")
+    key_doc = await db.api_keys.find_one({"key": api_key, "active": True}, {"_id": 0})
+    if not key_doc:
+        raise HTTPException(status_code=401, detail="Invalid or revoked API key")
+    await db.api_keys.update_one(
+        {"key": api_key},
+        {"$inc": {"usage_count": 1}, "$set": {"last_used": datetime.now(timezone.utc).isoformat()}}
+    )
+    return key_doc
+
+
+# ── V1 Integration Endpoints (API key required) ───────────────────
+
+class V1MemoryRequest(BaseModel):
+    user_id: str
+    memories: List[str]
+
+
+class V1ChatRequest(BaseModel):
+    user_id: str
+    message: str
+    session_id: Optional[str] = None
+
+
+@api_router.post("/v1/memories", dependencies=[Depends(validate_api_key)])
+async def v1_store_memories(request: V1MemoryRequest):
+    stored = await memory_system.store_memories(request.memories, user_id=request.user_id)
+    now = datetime.now(timezone.utc).isoformat()
+    await db.users.update_one(
+        {"user_id": request.user_id},
+        {"$set": {"last_seen": now}, "$setOnInsert": {"first_seen": now, "user_id": request.user_id},
+         "$inc": {"memory_count": len(stored)}},
+        upsert=True
+    )
+    return {"stored": len(stored), "memories": [{"id": s["id"], "text": s["text"]} for s in stored]}
+
+
+@api_router.post("/v1/chat", dependencies=[Depends(validate_api_key)])
+async def v1_chat(request: V1ChatRequest):
+    session_id = request.session_id or f"v1-{request.user_id}-{uuid.uuid4().hex[:8]}"
+    execution_id = str(uuid.uuid4())
+    msg_id = str(uuid.uuid4())
+    nodes = []
+    start_time = datetime.now(timezone.utc)
+
+    nodes.append({"id": "user_input", "label": "User Input", "type": "input", "status": "complete",
+                  "data": {"message": request.message, "user_id": request.user_id}, "duration_ms": 0})
+
+    t = datetime.now(timezone.utc)
+    retrieved = await memory_system.retrieve_memories(request.message)
+    # Also get user-specific memories
+    user_mems = memory_system.get_memories_for_user(request.user_id)
+    # Merge candidates
+    retrieved_ids = {m["id"] for m in retrieved}
+    for um in user_mems:
+        if um["id"] not in retrieved_ids and um.get("active", True):
+            um["similarity"] = 0.1
+            retrieved.append(um)
+    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
+    nodes.append({"id": "pinecone_retrieval", "label": "Vector Retrieval", "type": "retrieval", "status": "complete",
+                  "data": {"candidates_found": len(retrieved),
+                           "memories": [{"id": m["id"], "text": m["text"], "similarity": m.get("similarity", 0)} for m in retrieved]},
+                  "duration_ms": round(dur, 1)})
+
+    t = datetime.now(timezone.utc)
+    scored = await memory_system.score_relevance(request.message, retrieved)
+    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
+    nodes.append({"id": "relevance_scorer", "label": "Relevance Scorer", "type": "scorer", "status": "complete",
+                  "data": {"memories_scored": len(scored),
+                           "scores": [{"id": m["id"], "text": m["text"][:60], "relevance": round(m.get("relevance", 0), 3)} for m in scored]},
+                  "duration_ms": round(dur, 1)})
+
+    t = datetime.now(timezone.utc)
+    passed, filtered_out = await memory_system.filter_by_threshold(scored)
+    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
+    nodes.append({"id": "threshold_filter", "label": "Threshold Filter", "type": "filter", "status": "complete",
+                  "data": {"threshold": 0.42, "passed": len(passed), "filtered_out": len(filtered_out)},
+                  "duration_ms": round(dur, 1)})
+
+    t = datetime.now(timezone.utc)
+    response_text = await memory_system.generate_response(request.message, passed)
+    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
+    nodes.append({"id": "final_response", "label": "LLM Response", "type": "response", "status": "complete",
+                  "data": {"context_memories": len(passed), "response_preview": response_text[:120]},
+                  "duration_ms": round(dur, 1)})
+
+    if passed:
+        memory_system.update_memory_usage([m["id"] for m in passed])
+
+    t = datetime.now(timezone.utc)
+    extracted = await memory_system.extract_memories(request.message, response_text)
+    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
+    nodes.append({"id": "memory_extraction", "label": "Memory Extraction", "type": "extraction", "status": "complete",
+                  "data": {"extracted_count": len(extracted), "memories": extracted},
+                  "duration_ms": round(dur, 1)})
+
+    t = datetime.now(timezone.utc)
+    stored = await memory_system.store_memories(extracted, user_id=request.user_id)
+    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
+    nodes.append({"id": "memory_storage", "label": "Memory Storage", "type": "storage", "status": "complete",
+                  "data": {"stored_count": len(stored)},
+                  "duration_ms": round(dur, 1)})
+
+    total_dur = (datetime.now(timezone.utc) - start_time).total_seconds() * 1000
+    execution = {"id": execution_id, "session_id": session_id, "user_id": request.user_id,
+                 "nodes": nodes, "total_duration_ms": round(total_dur, 1),
+                 "timestamp": datetime.now(timezone.utc).isoformat()}
+    await db.executions.insert_one(dict(execution))
+
+    used_mems = [{"id": m["id"], "text": m["text"], "score": round(m.get("final_score", 0), 3)} for m in passed]
+    chat_msg = {"id": msg_id, "session_id": session_id, "user_id": request.user_id,
+                "message": request.message, "response": response_text,
+                "execution_id": execution_id, "used_memories": used_mems,
+                "timestamp": datetime.now(timezone.utc).isoformat()}
+    await db.chat_messages.insert_one(dict(chat_msg))
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.users.update_one(
+        {"user_id": request.user_id},
+        {"$set": {"last_seen": now}, "$setOnInsert": {"first_seen": now, "user_id": request.user_id},
+         "$inc": {"memory_count": len(stored), "session_count": 0, "chat_count": 1}},
+        upsert=True
+    )
+
+    return {"id": msg_id, "response": response_text, "execution_id": execution_id,
+            "used_memories": used_mems, "new_memories": len(stored)}
+
+
+@api_router.get("/v1/users/{user_id}/memories", dependencies=[Depends(validate_api_key)])
+async def v1_get_user_memories(user_id: str):
+    memories = memory_system.get_memories_for_user(user_id)
+    return memories
+
+
+# ── Dashboard Endpoints ────────────────────────────────────────────
+
+@api_router.get("/dashboard/stats")
+async def dashboard_stats():
+    total_users = await db.users.count_documents({})
+    total_memories = len(memory_system.get_all_memories())
+    total_sessions = await db.sessions.count_documents({})
+    total_chats = await db.chat_messages.count_documents({})
+    total_executions = await db.executions.count_documents({})
+    total_api_keys = await db.api_keys.count_documents({"active": True})
+    # API usage
+    pipeline = [{"$group": {"_id": None, "total": {"$sum": "$usage_count"}}}]
+    usage_result = await db.api_keys.aggregate(pipeline).to_list(1)
+    total_api_calls = usage_result[0]["total"] if usage_result else 0
+    return {
+        "total_users": total_users,
+        "total_memories": total_memories,
+        "total_sessions": total_sessions,
+        "total_chats": total_chats,
+        "total_executions": total_executions,
+        "total_api_keys": total_api_keys,
+        "total_api_calls": total_api_calls,
+    }
+
+
+@api_router.get("/dashboard/users")
+async def dashboard_users(search: Optional[str] = None):
+    query = {}
+    if search:
+        query["user_id"] = {"$regex": search, "$options": "i"}
+    users = await db.users.find(query, {"_id": 0}).sort("last_seen", -1).to_list(200)
+    # Enrich with live memory count from Redis
+    for u in users:
+        uid = u.get("user_id", "")
+        mems = memory_system.get_memories_for_user(uid)
+        u["memory_count"] = len(mems)
+    return users
+
+
+@api_router.get("/dashboard/users/{user_id}")
+async def dashboard_user_detail(user_id: str):
+    user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    memories = memory_system.get_memories_for_user(user_id)
+    chats = await db.chat_messages.find({"user_id": user_id}, {"_id": 0}).sort("timestamp", -1).to_list(50)
+    executions = await db.executions.find({"user_id": user_id}, {"_id": 0}).sort("timestamp", -1).to_list(20)
+    return {
+        "user": user,
+        "memories": memories,
+        "chats": chats,
+        "executions": executions,
+    }
+
+
+class ApiKeyCreateRequest(BaseModel):
+    name: str
+
+
+@api_router.get("/dashboard/api-keys")
+async def list_api_keys():
+    keys = await db.api_keys.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    # Mask full key, show preview only
+    for k in keys:
+        full_key = k.get("key", "")
+        k["key_preview"] = full_key[:7] + "..." + full_key[-4:] if len(full_key) > 11 else full_key
+        del k["key"]
+    return keys
+
+
+@api_router.post("/dashboard/api-keys")
+async def create_api_key(request: ApiKeyCreateRequest):
+    raw_key = "mk_live_" + secrets.token_hex(20)
+    key_doc = {
+        "id": str(uuid.uuid4()),
+        "key": raw_key,
+        "name": request.name,
+        "active": True,
+        "usage_count": 0,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "last_used": None,
+    }
+    await db.api_keys.insert_one(dict(key_doc))
+    return {"id": key_doc["id"], "key": raw_key, "name": request.name, "created_at": key_doc["created_at"]}
+
+
+@api_router.delete("/dashboard/api-keys/{key_id}")
+async def revoke_api_key(key_id: str):
+    result = await db.api_keys.update_one({"id": key_id}, {"$set": {"active": False}})
+    if result.modified_count == 0:
+        raise HTTPException(status_code=404, detail="API key not found")
+    return {"success": True}
 
 
 app.include_router(api_router)

@@ -13,24 +13,28 @@ class AIMemorySystemTester:
         self.session_id = f"test-session-{int(time.time())}"
         self.test_memory_id = None
         self.test_execution_id = None
+        self.test_api_key = None
+        self.test_api_key_id = None
 
-    def run_test(self, name, method, endpoint, expected_status, data=None, params=None):
+    def run_test(self, name, method, endpoint, expected_status, data=None, params=None, headers=None):
         """Run a single API test"""
         url = f"{self.api_url}/{endpoint}" if endpoint else self.api_url
-        headers = {'Content-Type': 'application/json'}
+        request_headers = {'Content-Type': 'application/json'}
+        if headers:
+            request_headers.update(headers)
 
         self.tests_run += 1
         print(f"\n🔍 Testing {name}...")
         
         try:
             if method == 'GET':
-                response = requests.get(url, headers=headers, params=params, timeout=30)
+                response = requests.get(url, headers=request_headers, params=params, timeout=30)
             elif method == 'POST':
-                response = requests.post(url, json=data, headers=headers, timeout=30)
+                response = requests.post(url, json=data, headers=request_headers, timeout=30)
             elif method == 'DELETE':
-                response = requests.delete(url, headers=headers, timeout=30)
+                response = requests.delete(url, headers=request_headers, timeout=30)
             elif method == 'PATCH':
-                response = requests.patch(url, json=data, headers=headers, timeout=30)
+                response = requests.patch(url, json=data, headers=request_headers, timeout=30)
 
             success = response.status_code == expected_status
             if success:
@@ -322,6 +326,8 @@ class AIMemorySystemTester:
         
         return False
 
+        return False
+
     def test_memory_feedback_specific(self):
         """Test memory feedback endpoint specifically"""
         if not self.test_memory_id:
@@ -411,6 +417,325 @@ class AIMemorySystemTester:
         
         return False
 
+    # ── NEW DASHBOARD TESTS ──────────────────────────────────────────
+
+    def test_dashboard_stats(self):
+        """Test GET /api/dashboard/stats"""
+        success, response = self.run_test(
+            "Dashboard Stats",
+            "GET",
+            "dashboard/stats",
+            200
+        )
+        
+        if success and isinstance(response, dict):
+            required_fields = ["total_users", "total_memories", "total_sessions", "total_chats", 
+                             "total_executions", "total_api_keys", "total_api_calls"]
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if not missing_fields:
+                print(f"   Users: {response['total_users']}, Memories: {response['total_memories']}")
+                print(f"   Sessions: {response['total_sessions']}, Chats: {response['total_chats']}")
+                print(f"   Executions: {response['total_executions']}, API Keys: {response['total_api_keys']}")
+                print(f"   API Calls: {response['total_api_calls']}")
+                return True
+            else:
+                print(f"   Missing stats fields: {missing_fields}")
+        
+        return False
+
+    def test_dashboard_users(self):
+        """Test GET /api/dashboard/users"""
+        success, response = self.run_test(
+            "Dashboard Users List",
+            "GET",
+            "dashboard/users",
+            200
+        )
+        
+        if success and isinstance(response, list):
+            print(f"   Found {len(response)} users")
+            if len(response) > 0:
+                user = response[0]
+                required_fields = ["user_id", "memory_count"]
+                missing_fields = [field for field in required_fields if field not in user]
+                
+                if not missing_fields:
+                    print(f"   Sample user: {user['user_id']} ({user['memory_count']} memories)")
+                    return True
+                else:
+                    print(f"   Missing user fields: {missing_fields}")
+            else:
+                print("   No users found")
+                return True
+        
+        return False
+
+    def test_dashboard_users_search(self):
+        """Test GET /api/dashboard/users with search"""
+        success, response = self.run_test(
+            "Dashboard Users Search",
+            "GET",
+            "dashboard/users",
+            200,
+            params={"search": "alice"}
+        )
+        
+        if success and isinstance(response, list):
+            print(f"   Search results: {len(response)} users")
+            for user in response:
+                if "alice" in user.get("user_id", "").lower():
+                    print(f"   Found matching user: {user['user_id']}")
+            return True
+        
+        return False
+
+    def test_api_key_management(self):
+        """Test API key management endpoints"""
+        # Test creating API key
+        success, response = self.run_test(
+            "Create API Key",
+            "POST",
+            "dashboard/api-keys",
+            200,
+            data={"name": "Test"}
+        )
+        
+        if not success:
+            return False
+            
+        if isinstance(response, dict):
+            required_fields = ["id", "key", "name", "created_at"]
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if not missing_fields:
+                print(f"   Created API key: {response['name']}")
+                print(f"   Key preview: {response['key'][:10]}...")
+                self.test_api_key = response['key']
+                self.test_api_key_id = response['id']
+            else:
+                print(f"   Missing API key fields: {missing_fields}")
+                return False
+        else:
+            return False
+
+        # Test listing API keys
+        success, response = self.run_test(
+            "List API Keys",
+            "GET",
+            "dashboard/api-keys",
+            200
+        )
+        
+        if not success:
+            return False
+            
+        if isinstance(response, list):
+            print(f"   Found {len(response)} API keys")
+            if len(response) > 0:
+                key = response[0]
+                required_fields = ["id", "name", "key_preview", "active", "usage_count"]
+                missing_fields = [field for field in required_fields if field not in key]
+                
+                if not missing_fields:
+                    print(f"   Sample key: {key['name']} ({key['key_preview']}) - Active: {key['active']}")
+                else:
+                    print(f"   Missing key list fields: {missing_fields}")
+                    return False
+        else:
+            return False
+
+        return True
+
+    def test_v1_endpoints_without_api_key(self):
+        """Test V1 endpoints reject requests without API key (401)"""
+        # Test POST /api/v1/memories without API key
+        success, response = self.run_test(
+            "V1 Store Memories - No API Key",
+            "POST",
+            "v1/memories",
+            401,
+            data={"user_id": "test_user", "memories": ["test memory"]}
+        )
+        
+        if not success:
+            return False
+
+        # Test POST /api/v1/chat without API key
+        success, response = self.run_test(
+            "V1 Chat - No API Key",
+            "POST",
+            "v1/chat",
+            401,
+            data={"user_id": "test_user", "message": "Hello"}
+        )
+        
+        if not success:
+            return False
+
+        # Test GET /api/v1/users/{user_id}/memories without API key
+        success, response = self.run_test(
+            "V1 Get User Memories - No API Key",
+            "GET",
+            "v1/users/test_user/memories",
+            401
+        )
+        
+        return success
+
+    def test_v1_endpoints_with_api_key(self):
+        """Test V1 endpoints with valid API key"""
+        if not self.test_api_key:
+            print("⚠️  Skipping V1 API tests - no API key available")
+            return True
+
+        headers = {"X-API-Key": self.test_api_key}
+        test_user_id = f"test_user_{int(time.time())}"
+
+        # Test POST /api/v1/memories
+        success, response = self.run_test(
+            "V1 Store Memories",
+            "POST",
+            "v1/memories",
+            200,
+            data={"user_id": test_user_id, "memories": ["I love testing APIs", "Python is great"]},
+            headers=headers
+        )
+        
+        if not success:
+            return False
+            
+        if isinstance(response, dict):
+            required_fields = ["stored", "memories"]
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if not missing_fields:
+                print(f"   Stored {response['stored']} memories for user {test_user_id}")
+            else:
+                print(f"   Missing V1 store response fields: {missing_fields}")
+                return False
+
+        # Test GET /api/v1/users/{user_id}/memories
+        success, response = self.run_test(
+            "V1 Get User Memories",
+            "GET",
+            f"v1/users/{test_user_id}/memories",
+            200,
+            headers=headers
+        )
+        
+        if not success:
+            return False
+            
+        if isinstance(response, list):
+            print(f"   Retrieved {len(response)} memories for user {test_user_id}")
+            if len(response) > 0:
+                memory = response[0]
+                if "user_id" in memory and memory["user_id"] == test_user_id:
+                    print(f"   Sample memory: {memory['text'][:50]}...")
+                else:
+                    print("   Memory missing user_id or incorrect user_id")
+                    return False
+
+        # Test POST /api/v1/chat
+        success, response = self.run_test(
+            "V1 Chat",
+            "POST",
+            "v1/chat",
+            200,
+            data={"user_id": test_user_id, "message": "What do I like?"},
+            headers=headers
+        )
+        
+        if not success:
+            return False
+            
+        if isinstance(response, dict):
+            required_fields = ["id", "response", "execution_id", "used_memories", "new_memories"]
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if not missing_fields:
+                print(f"   V1 Chat response: {response['response'][:60]}...")
+                print(f"   Used memories: {len(response['used_memories'])}, New memories: {response['new_memories']}")
+                return True
+            else:
+                print(f"   Missing V1 chat response fields: {missing_fields}")
+
+        return False
+
+    def test_dashboard_user_detail(self):
+        """Test GET /api/dashboard/users/{user_id}"""
+        # First get a user ID from the users list
+        success, users = self.run_test(
+            "Get Users for Detail Test",
+            "GET",
+            "dashboard/users",
+            200
+        )
+        
+        if not success or not isinstance(users, list) or len(users) == 0:
+            print("   No users available for detail test")
+            return True
+
+        user_id = users[0]["user_id"]
+        
+        success, response = self.run_test(
+            "Dashboard User Detail",
+            "GET",
+            f"dashboard/users/{user_id}",
+            200
+        )
+        
+        if success and isinstance(response, dict):
+            required_fields = ["user", "memories", "chats", "executions"]
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if not missing_fields:
+                print(f"   User detail for: {response['user']['user_id']}")
+                print(f"   Memories: {len(response['memories'])}, Chats: {len(response['chats'])}")
+                print(f"   Executions: {len(response['executions'])}")
+                return True
+            else:
+                print(f"   Missing user detail fields: {missing_fields}")
+        
+        return False
+
+    def test_api_key_revocation(self):
+        """Test API key revocation"""
+        if not self.test_api_key_id:
+            print("⚠️  Skipping API key revocation test - no API key ID available")
+            return True
+
+        success, response = self.run_test(
+            "Revoke API Key",
+            "DELETE",
+            f"dashboard/api-keys/{self.test_api_key_id}",
+            200
+        )
+        
+        if success and isinstance(response, dict) and response.get("success"):
+            print(f"   Successfully revoked API key {self.test_api_key_id}")
+            
+            # Verify the key is now inactive by trying to use it
+            headers = {"X-API-Key": self.test_api_key}
+            success, response = self.run_test(
+                "Verify Revoked Key Rejected",
+                "POST",
+                "v1/memories",
+                401,
+                data={"user_id": "test", "memories": ["test"]},
+                headers=headers
+            )
+            
+            if success:
+                print("   ✅ Revoked API key correctly rejected")
+                return True
+            else:
+                print("   ❌ Revoked API key still accepted")
+                return False
+        
+        return False
+
 def main():
     print("🚀 Starting AI Memory System Backend Tests")
     print("=" * 50)
@@ -427,6 +752,15 @@ def main():
         tester.test_memory_feedback_specific,
         tester.test_execution_trace,
         tester.test_chat_history,
+        # New dashboard and V1 API tests
+        tester.test_dashboard_stats,
+        tester.test_dashboard_users,
+        tester.test_dashboard_users_search,
+        tester.test_api_key_management,
+        tester.test_v1_endpoints_without_api_key,
+        tester.test_v1_endpoints_with_api_key,
+        tester.test_dashboard_user_detail,
+        tester.test_api_key_revocation,
     ]
     
     for test in tests:
