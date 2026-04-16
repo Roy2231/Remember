@@ -2,6 +2,8 @@ import os
 import bcrypt
 import jwt
 import secrets
+import urllib.request
+import json
 from datetime import datetime, timezone, timedelta
 from fastapi import HTTPException, Request
 from bson import ObjectId
@@ -40,26 +42,69 @@ def create_refresh_token(user_id: str) -> str:
 
 
 def set_auth_cookies(response, access_token, refresh_token):
-    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=True, samesite="lax", max_age=3600, path="/")
-    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=True, samesite="lax", max_age=604800, path="/")
+    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=True, samesite="none", max_age=3600, path="/")
+    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=True, samesite="none", max_age=604800, path="/")
+
+
+async def validate_google_session(session_id: str):
+    """Validate session_id with Emergent Auth and return user data."""
+    url = "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data"
+    req = urllib.request.Request(url, headers={"X-Session-ID": session_id})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read().decode())
+    except Exception as e:
+        raise HTTPException(status_code=401, detail=f"Google auth validation failed: {e}")
 
 
 async def get_current_user(request: Request, db):
-    token = request.cookies.get("access_token")
+    """Check Bearer token first, then session_token cookie, then access_token cookie."""
+    token = None
+
+    # 1. Check Authorization header (Bearer JWT or session_token)
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:]
+
+    # 2. Check session_token cookie (Google OAuth)
     if not token:
-        auth_header = request.headers.get("Authorization", "")
-        if auth_header.startswith("Bearer "):
-            token = auth_header[7:]
+        token = request.cookies.get("session_token")
+        if token:
+            session = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
+            if session:
+                expires_at = session.get("expires_at")
+                if isinstance(expires_at, str):
+                    expires_at = datetime.fromisoformat(expires_at)
+                if expires_at and expires_at.tzinfo is None:
+                    expires_at = expires_at.replace(tzinfo=timezone.utc)
+                if expires_at and expires_at < datetime.now(timezone.utc):
+                    raise HTTPException(status_code=401, detail="Session expired")
+                user = await db.auth_users.find_one({"user_id": session["user_id"]}, {"_id": 0})
+                if user:
+                    return {"id": user["user_id"], "email": user["email"], "name": user.get("name", ""), "role": user.get("role", "user"), "picture": user.get("picture", "")}
+            raise HTTPException(status_code=401, detail="Invalid session")
+
+    # 3. Check access_token cookie (JWT)
+    if not token:
+        token = request.cookies.get("access_token")
+
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
+
+    # Try JWT decode
     try:
         payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
         if payload.get("type") != "access":
             raise HTTPException(status_code=401, detail="Invalid token type")
+        # Check auth_users by ObjectId (JWT users)
         user = await db.auth_users.find_one({"_id": ObjectId(payload["sub"])})
         if not user:
+            # Also check by user_id (Google OAuth users migrated to JWT)
+            user = await db.auth_users.find_one({"user_id": payload["sub"]}, {"_id": 0})
+        if not user:
             raise HTTPException(status_code=401, detail="User not found")
-        return {"id": str(user["_id"]), "email": user["email"], "name": user.get("name", ""), "role": user.get("role", "user")}
+        uid = user.get("user_id", str(user.get("_id", "")))
+        return {"id": uid, "email": user["email"], "name": user.get("name", ""), "role": user.get("role", "user"), "picture": user.get("picture", "")}
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
     except jwt.InvalidTokenError:
@@ -82,7 +127,7 @@ async def seed_admin(db):
 
     await db.auth_users.create_index("email", unique=True)
 
-    # Write test credentials
     with open("/app/memory/test_credentials.md", "w") as f:
         f.write(f"Admin: {admin_email} / {admin_password}\n")
-        f.write("Auth endpoints: POST /api/auth/register, /api/auth/login, /api/auth/logout, GET /api/auth/me\n")
+        f.write("Auth: POST /api/auth/register, /api/auth/login, /api/auth/logout, GET /api/auth/me\n")
+        f.write("Google OAuth: /api/auth/google/callback?session_id=xxx\n")

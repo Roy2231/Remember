@@ -15,7 +15,7 @@ from typing import Optional, List
 from memory_system import MemorySystem
 from auth import (
     hash_password, verify_password, create_access_token, create_refresh_token,
-    set_auth_cookies, get_current_user, seed_admin,
+    set_auth_cookies, get_current_user, seed_admin, validate_google_session,
 )
 
 ROOT_DIR = Path(__file__).parent
@@ -121,6 +121,110 @@ async def auth_me(request: Request):
         return user
     except HTTPException:
         raise
+
+
+# ── Google OAuth ───────────────────────────────────────────────────
+
+@api_router.get("/auth/google/callback")
+async def google_callback(session_id: str):
+    """Process Google OAuth callback — validate session_id with Emergent Auth."""
+    google_data = await validate_google_session(session_id)
+    email = google_data["email"]
+    name = google_data.get("name", "")
+    picture = google_data.get("picture", "")
+    session_token = google_data.get("session_token", "")
+
+    # Upsert user
+    existing = await db.auth_users.find_one({"email": email})
+    if existing:
+        user_id = existing.get("user_id", str(existing["_id"]))
+        await db.auth_users.update_one(
+            {"email": email},
+            {"$set": {"name": name, "picture": picture, "last_login": datetime.now(timezone.utc).isoformat()}}
+        )
+    else:
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        await db.auth_users.insert_one({
+            "user_id": user_id, "email": email, "name": name, "picture": picture,
+            "role": "user", "password_hash": "",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+    # Store session
+    if session_token:
+        await db.user_sessions.insert_one({
+            "user_id": user_id, "session_token": session_token,
+            "expires_at": (datetime.now(timezone.utc) + __import__('datetime').timedelta(days=7)).isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+    # Also generate JWT for localStorage approach
+    jwt_token = create_access_token(user_id, email)
+
+    resp = JSONResponse(content={
+        "id": user_id, "email": email, "name": name, "role": "user",
+        "picture": picture, "token": jwt_token,
+    })
+    if session_token:
+        resp.set_cookie(key="session_token", value=session_token, httponly=True, secure=True, samesite="none", max_age=604800, path="/")
+    return resp
+
+
+# ── Password Reset ─────────────────────────────────────────────────
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str
+
+
+@api_router.post("/auth/forgot-password")
+async def forgot_password(request: ForgotPasswordRequest):
+    """Generate a password reset token (in production, email this)."""
+    email = request.email.lower().strip()
+    user = await db.auth_users.find_one({"email": email})
+    if not user:
+        # Don't reveal whether email exists
+        return {"message": "If an account exists with that email, a reset link has been sent."}
+
+    reset_token = secrets.token_urlsafe(32)
+    await db.password_resets.insert_one({
+        "email": email,
+        "token": reset_token,
+        "expires_at": (datetime.now(timezone.utc) + __import__('datetime').timedelta(hours=1)).isoformat(),
+        "used": False,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+    return {"message": "If an account exists with that email, a reset link has been sent.", "reset_token": reset_token}
+
+
+@api_router.post("/auth/reset-password")
+async def reset_password(request: ResetPasswordRequest):
+    """Reset password using a valid reset token."""
+    reset_doc = await db.password_resets.find_one({"token": request.token, "used": False}, {"_id": 0})
+    if not reset_doc:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset token")
+
+    expires_at = reset_doc.get("expires_at", "")
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Reset token has expired")
+
+    if len(request.new_password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+
+    hashed = hash_password(request.new_password)
+    await db.auth_users.update_one({"email": reset_doc["email"]}, {"$set": {"password_hash": hashed}})
+    await db.password_resets.update_one({"token": request.token}, {"$set": {"used": True}})
+
+    return {"message": "Password reset successfully. You can now log in."}
 
 
 # ── Agent Endpoints ────────────────────────────────────────────────
@@ -477,6 +581,16 @@ async def validate_api_key(request: Request):
     return key_doc
 
 
+async def get_agent_id_from_key(request: Request):
+    """Resolve agent_id from the API key header."""
+    api_key = request.headers.get("X-API-Key", "")
+    if api_key:
+        key_doc = await db.api_keys.find_one({"key": api_key, "active": True}, {"_id": 0})
+        if key_doc:
+            return key_doc.get("agent_id")
+    return None
+
+
 # ── V1 Integration Endpoints (API key required) ───────────────────
 
 class V1MemoryRequest(BaseModel):
@@ -491,8 +605,9 @@ class V1ChatRequest(BaseModel):
 
 
 @api_router.post("/v1/memories", dependencies=[Depends(validate_api_key)])
-async def v1_store_memories(request: V1MemoryRequest):
-    stored = await memory_system.store_memories(request.memories, user_id=request.user_id)
+async def v1_store_memories(request: V1MemoryRequest, req: Request = None):
+    agent_id = await get_agent_id_from_key(req) if req else None
+    stored = await memory_system.store_memories(request.memories, user_id=request.user_id, agent_id=agent_id)
     now = datetime.now(timezone.utc).isoformat()
     await db.users.update_one(
         {"user_id": request.user_id},
@@ -504,7 +619,8 @@ async def v1_store_memories(request: V1MemoryRequest):
 
 
 @api_router.post("/v1/chat", dependencies=[Depends(validate_api_key)])
-async def v1_chat(request: V1ChatRequest):
+async def v1_chat(request: V1ChatRequest, req: Request = None):
+    agent_id = await get_agent_id_from_key(req) if req else None
     session_id = request.session_id or f"v1-{request.user_id}-{uuid.uuid4().hex[:8]}"
     execution_id = str(uuid.uuid4())
     msg_id = str(uuid.uuid4())
@@ -563,7 +679,7 @@ async def v1_chat(request: V1ChatRequest):
                   "duration_ms": round(dur, 1)})
 
     t = datetime.now(timezone.utc)
-    stored = await memory_system.store_memories(extracted, user_id=request.user_id)
+    stored = await memory_system.store_memories(extracted, user_id=request.user_id, agent_id=agent_id)
     dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
     nodes.append({"id": "memory_storage", "label": "Memory Storage", "type": "storage", "status": "complete",
                   "data": {"stored_count": len(stored)},
@@ -748,10 +864,11 @@ async def hook_get_context(request: HookContextRequest):
 
 
 @api_router.post("/v1/hook/process", dependencies=[Depends(validate_api_key)])
-async def hook_process_turn(request: HookProcessRequest):
+async def hook_process_turn(request: HookProcessRequest, req: Request = None):
     """Extract and store memories from a conversation turn."""
+    agent_id = await get_agent_id_from_key(req) if req else None
     extracted = await memory_system.extract_memories(request.message, request.response)
-    stored = await memory_system.store_memories(extracted, user_id=request.user_id)
+    stored = await memory_system.store_memories(extracted, user_id=request.user_id, agent_id=agent_id)
 
     now = datetime.now(timezone.utc).isoformat()
     await db.users.update_one(

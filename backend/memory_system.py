@@ -137,7 +137,7 @@ Use these memories naturally in your response when relevant. Don't explicitly me
             logger.warning(f"Memory extraction failed: {e}")
         return []
 
-    async def store_memories(self, memory_texts, user_id=None):
+    async def store_memories(self, memory_texts, user_id=None, agent_id=None):
         stored = []
         for text in memory_texts:
             mid = str(uuid.uuid4())
@@ -154,10 +154,14 @@ Use these memories naturally in your response when relevant. Don't explicitly me
             }
             if user_id:
                 mapping['user_id'] = user_id
+            if agent_id:
+                mapping['agent_id'] = agent_id
             self.redis_client.hset(f'memory:{mid}', mapping=mapping)
             self.redis_client.sadd('memories', mid)
             if user_id:
                 self.redis_client.sadd(f'user:{user_id}:memories', mid)
+            if agent_id:
+                self.redis_client.sadd(f'agent:{agent_id}:memories', mid)
             stored.append({'id': mid, 'text': text})
         return stored
 
@@ -166,6 +170,7 @@ Use these memories naturally in your response when relevant. Don't explicitly me
             'id': mid,
             'text': data.get('text', ''),
             'user_id': data.get('user_id', ''),
+            'agent_id': data.get('agent_id', ''),
             'relevance': float(data.get('relevance', 0)),
             'recency': float(data.get('recency', 0.5)),
             'frequency': float(data.get('frequency', 0.1)),
@@ -176,8 +181,11 @@ Use these memories naturally in your response when relevant. Don't explicitly me
             'created_at': data.get('created_at', '')
         }
 
-    def get_all_memories(self):
-        all_ids = self.redis_client.smembers('memories')
+    def get_all_memories(self, agent_id=None):
+        if agent_id:
+            all_ids = self.redis_client.smembers(f'agent:{agent_id}:memories')
+        else:
+            all_ids = self.redis_client.smembers('memories')
         memories = []
         for mid in all_ids:
             data = self.redis_client.hgetall(f'memory:{mid}')
@@ -187,8 +195,20 @@ Use these memories naturally in your response when relevant. Don't explicitly me
         memories.sort(key=lambda m: m['created_at'], reverse=True)
         return memories
 
-    def get_memories_for_user(self, user_id):
+    def get_memories_for_user(self, user_id, agent_id=None):
         mem_ids = self.redis_client.smembers(f'user:{user_id}:memories')
+        memories = []
+        for mid in mem_ids:
+            data = self.redis_client.hgetall(f'memory:{mid}')
+            if data:
+                if agent_id and data.get('agent_id', '') != agent_id:
+                    continue
+                memories.append(self._parse_memory(mid, data))
+        memories.sort(key=lambda m: m['created_at'], reverse=True)
+        return memories
+
+    def get_memories_for_agent(self, agent_id):
+        mem_ids = self.redis_client.smembers(f'agent:{agent_id}:memories')
         memories = []
         for mid in mem_ids:
             data = self.redis_client.hgetall(f'memory:{mid}')

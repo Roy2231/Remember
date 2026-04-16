@@ -2,7 +2,7 @@ import '@/App.css';
 import { BrowserRouter, Routes, Route, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/components/AuthContext';
 import WelcomePage from '@/components/WelcomePage';
-import { LoginPage, SignupPage } from '@/components/AuthPages';
+import { LoginPage, SignupPage, ForgotPasswordPage, ResetPasswordPage, AuthCallback } from '@/components/AuthPages';
 import ChatView from '@/components/ChatView';
 import DeveloperDashboard from '@/components/DeveloperDashboard';
 import IntegrationDocs from '@/components/IntegrationDocs';
@@ -72,19 +72,32 @@ function ProtectedApp({ page }) {
     );
 }
 
+function AppRouter() {
+    const location = useLocation();
+    // Check URL fragment for session_id (Google OAuth callback)
+    if (location.hash?.includes('session_id=')) {
+        return <AuthCallback />;
+    }
+    return (
+        <Routes>
+            <Route path="/" element={<WelcomePage />} />
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/signup" element={<SignupPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/dashboard" element={<ProtectedApp page="dashboard" />} />
+            <Route path="/playground" element={<ProtectedApp page="playground" />} />
+            <Route path="/docs" element={<ProtectedApp page="docs" />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+    );
+}
+
 function App() {
     return (
         <BrowserRouter>
             <AuthProvider>
-                <Routes>
-                    <Route path="/" element={<WelcomePage />} />
-                    <Route path="/login" element={<LoginPage />} />
-                    <Route path="/signup" element={<SignupPage />} />
-                    <Route path="/dashboard" element={<ProtectedApp page="dashboard" />} />
-                    <Route path="/playground" element={<ProtectedApp page="playground" />} />
-                    <Route path="/docs" element={<ProtectedApp page="docs" />} />
-                    <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
+                <AppRouter />
             </AuthProvider>
         </BrowserRouter>
     );

@@ -33,7 +33,15 @@ export function AuthProvider({ children }) {
         }
     }, []);
 
-    useEffect(() => { checkAuth(); }, [checkAuth]);
+    useEffect(() => {
+        // CRITICAL: If returning from OAuth callback, skip the /me check.
+        // AuthCallback will exchange the session_id and establish the session first.
+        if (window.location.hash?.includes('session_id=')) {
+            setLoading(false);
+            return;
+        }
+        checkAuth();
+    }, [checkAuth]);
 
     const login = async (email, password) => {
         const res = await axios.post(`${API}/auth/login`, { email, password });

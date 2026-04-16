@@ -426,6 +426,258 @@ class AIMemorySystemTester:
 
     # ── NEW AUTH TESTS ──────────────────────────────────────────────
 
+    def test_forgot_password(self):
+        """Test POST /api/auth/forgot-password generates reset token"""
+        test_email = "admin@example.com"  # Use existing admin email
+        
+        success, response = self.run_test(
+            "Forgot Password",
+            "POST",
+            "auth/forgot-password",
+            200,
+            data={"email": test_email}
+        )
+        
+        if success and isinstance(response, dict):
+            required_fields = ["message"]
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if not missing_fields:
+                print(f"   Message: {response['message']}")
+                # Check if reset token is provided (for demo purposes)
+                if "reset_token" in response:
+                    print(f"   Reset token: {response['reset_token'][:20]}...")
+                    self.reset_token = response['reset_token']
+                    return True
+                else:
+                    print("   No reset token in response (production behavior)")
+                    return True
+            else:
+                print(f"   Missing forgot password response fields: {missing_fields}")
+        
+        return False
+
+    def test_forgot_password_nonexistent_email(self):
+        """Test POST /api/auth/forgot-password with non-existent email"""
+        test_email = "nonexistent@example.com"
+        
+        success, response = self.run_test(
+            "Forgot Password - Non-existent Email",
+            "POST",
+            "auth/forgot-password",
+            200,  # Should still return 200 to not reveal email existence
+            data={"email": test_email}
+        )
+        
+        if success and isinstance(response, dict):
+            if "message" in response:
+                print(f"   Message: {response['message']}")
+                return True
+        
+        return False
+
+    def test_reset_password_valid_token(self):
+        """Test POST /api/auth/reset-password with valid token"""
+        if not hasattr(self, 'reset_token') or not self.reset_token:
+            print("⚠️  Skipping reset password test - no reset token available")
+            return True
+        
+        new_password = "newpassword123"
+        
+        success, response = self.run_test(
+            "Reset Password - Valid Token",
+            "POST",
+            "auth/reset-password",
+            200,
+            data={
+                "token": self.reset_token,
+                "new_password": new_password
+            }
+        )
+        
+        if success and isinstance(response, dict):
+            if "message" in response:
+                print(f"   Message: {response['message']}")
+                
+                # Test login with new password
+                success_login, login_response = self.run_test(
+                    "Login with New Password",
+                    "POST",
+                    "auth/login",
+                    200,
+                    data={
+                        "email": "admin@example.com",
+                        "password": new_password
+                    }
+                )
+                
+                if success_login:
+                    print("   ✅ Login with new password successful")
+                    # Reset password back to original
+                    self.run_test(
+                        "Reset Password Back",
+                        "POST",
+                        "auth/reset-password",
+                        200,
+                        data={
+                            "token": self.reset_token,
+                            "new_password": "admin123"
+                        }
+                    )
+                    return True
+                else:
+                    print("   ❌ Login with new password failed")
+                    return False
+        
+        return False
+
+    def test_reset_password_invalid_token(self):
+        """Test POST /api/auth/reset-password with invalid token"""
+        success, response = self.run_test(
+            "Reset Password - Invalid Token",
+            "POST",
+            "auth/reset-password",
+            400,
+            data={
+                "token": "invalid_token_12345",
+                "new_password": "newpassword123"
+            }
+        )
+        
+        if success:
+            print("   ✅ Invalid token correctly rejected")
+            return True
+        
+        return False
+
+    def test_reset_password_short_password(self):
+        """Test POST /api/auth/reset-password with short password"""
+        if not hasattr(self, 'reset_token') or not self.reset_token:
+            print("⚠️  Skipping short password test - no reset token available")
+            return True
+        
+        success, response = self.run_test(
+            "Reset Password - Short Password",
+            "POST",
+            "auth/reset-password",
+            400,
+            data={
+                "token": self.reset_token,
+                "new_password": "123"  # Too short
+            }
+        )
+        
+        if success:
+            print("   ✅ Short password correctly rejected")
+            return True
+        
+        return False
+
+    def test_google_oauth_callback_invalid_session(self):
+        """Test GET /api/auth/google/callback with invalid session_id"""
+        success, response = self.run_test(
+            "Google OAuth Callback - Invalid Session",
+            "GET",
+            "auth/google/callback",
+            401,
+            params={"session_id": "invalid_session_id_12345"}
+        )
+        
+        if success:
+            print("   ✅ Invalid Google session correctly rejected")
+            return True
+        
+        return False
+
+    def test_google_oauth_callback_missing_session(self):
+        """Test GET /api/auth/google/callback without session_id"""
+        success, response = self.run_test(
+            "Google OAuth Callback - Missing Session",
+            "GET",
+            "auth/google/callback",
+            422,  # FastAPI validation error for missing query param
+            params={}
+        )
+        
+        if success:
+            print("   ✅ Missing session_id correctly rejected")
+            return True
+        
+        return False
+
+    def test_agent_scoped_memory_storage(self):
+        """Test agent-scoped memory storage via V1 API"""
+        if not self.auth_token:
+            print("⚠️  Skipping agent-scoped memory test - no auth token available")
+            return True
+
+        # First create an agent to get API key
+        agent_name = f"Memory Test Agent {int(time.time())}"
+        success, agent_response = self.run_test(
+            "Create Agent for Memory Test",
+            "POST",
+            "agents",
+            200,
+            data={
+                "name": agent_name,
+                "description": "Agent for testing scoped memories"
+            }
+        )
+        
+        if not success or not isinstance(agent_response, dict):
+            print("   Failed to create agent for memory test")
+            return False
+        
+        agent_id = agent_response['id']
+        agent_api_key = agent_response['api_key']
+        print(f"   Created agent: {agent_id}")
+        
+        # Store memories using agent API key
+        test_user_id = f"agent_test_user_{int(time.time())}"
+        headers = {"X-API-Key": agent_api_key}
+        
+        success, memory_response = self.run_test(
+            "Store Agent-Scoped Memories",
+            "POST",
+            "v1/memories",
+            200,
+            data={
+                "user_id": test_user_id,
+                "memories": ["Agent-specific memory 1", "Agent-specific memory 2"]
+            },
+            headers=headers
+        )
+        
+        if not success:
+            return False
+        
+        print(f"   Stored {memory_response.get('stored', 0)} agent-scoped memories")
+        
+        # Retrieve memories for the user
+        success, user_memories = self.run_test(
+            "Get Agent-Scoped User Memories",
+            "GET",
+            f"v1/users/{test_user_id}/memories",
+            200,
+            headers=headers
+        )
+        
+        if success and isinstance(user_memories, list):
+            print(f"   Retrieved {len(user_memories)} memories for user")
+            
+            # Check if memories are tagged with agent_id
+            agent_tagged_memories = [m for m in user_memories if m.get('agent_id') == agent_id]
+            print(f"   Found {len(agent_tagged_memories)} memories tagged with agent_id")
+            
+            if len(agent_tagged_memories) > 0:
+                print("   ✅ Agent-scoped memory isolation working")
+                return True
+            else:
+                print("   ❌ Memories not properly tagged with agent_id")
+                return False
+        
+        return False
+
     def test_auth_register(self):
         """Test POST /api/auth/register creates account and returns token"""
         test_email = f"test_{int(time.time())}@example.com"
@@ -1390,12 +1642,23 @@ def main():
         tester.test_auth_login_invalid,
         tester.test_auth_me,
         tester.test_auth_me_no_token,
+        # New password reset tests
+        tester.test_forgot_password,
+        tester.test_forgot_password_nonexistent_email,
+        tester.test_reset_password_valid_token,
+        tester.test_reset_password_invalid_token,
+        tester.test_reset_password_short_password,
+        # Google OAuth tests
+        tester.test_google_oauth_callback_invalid_session,
+        tester.test_google_oauth_callback_missing_session,
         # Agent tests (require auth)
         tester.test_agents_create_no_auth,
         tester.test_agents_create,
         tester.test_agents_list_no_auth,
         tester.test_agents_list,
         tester.test_agents_get_single,
+        # Agent-scoped memory test
+        tester.test_agent_scoped_memory_storage,
         tester.test_agents_delete_no_auth,
         tester.test_agents_delete,
         tester.test_auth_logout,
