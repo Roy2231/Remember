@@ -1,0 +1,217 @@
+import os
+import json
+import uuid
+import math
+import redis
+import logging
+from datetime import datetime, timezone
+from emergentintegrations.llm.chat import LlmChat, UserMessage
+
+logger = logging.getLogger(__name__)
+
+
+class MemorySystem:
+    def __init__(self):
+        self.redis_client = redis.Redis(host='localhost', port=6379, decode_responses=True)
+        self.api_key = os.environ.get('EMERGENT_LLM_KEY')
+
+    async def retrieve_memories(self, query, limit=10):
+        """Simulate Pinecone retrieval using keyword overlap similarity"""
+        all_ids = self.redis_client.smembers('memories')
+        memories = []
+        query_words = set(query.lower().split())
+
+        for mid in all_ids:
+            data = self.redis_client.hgetall(f'memory:{mid}')
+            if not data or data.get('active', 'true') != 'true':
+                continue
+            mem_words = set(data.get('text', '').lower().split())
+            overlap = len(query_words & mem_words)
+            total = max(len(query_words | mem_words), 1)
+            similarity = overlap / total
+            memories.append({
+                'id': mid,
+                'text': data.get('text', ''),
+                'similarity': round(similarity, 4),
+                'relevance': float(data.get('relevance', 0.5)),
+                'recency': float(data.get('recency', 0.5)),
+                'frequency': float(data.get('frequency', 0.1)),
+                'feedback': float(data.get('feedback', 0.5)),
+                'usage_count': int(data.get('usage_count', 0)),
+                'created_at': data.get('created_at', ''),
+            })
+
+        memories.sort(key=lambda m: m['similarity'], reverse=True)
+        return memories[:limit]
+
+    async def score_relevance(self, query, memories):
+        """Use LLM to score relevance of each memory to the query"""
+        if not memories:
+            return []
+
+        scored = []
+        for mem in memories:
+            try:
+                scorer = LlmChat(
+                    api_key=self.api_key,
+                    session_id=f"scorer-{uuid.uuid4()}",
+                    system_message="You are a relevance scorer. Given a user query and a memory, rate the relevance from 0.0 to 1.0. Respond with ONLY a valid JSON object like: {\"score\": 0.75, \"reason\": \"brief reason\"}"
+                ).with_model("openai", "gpt-4o-mini")
+
+                resp = await scorer.send_message(
+                    UserMessage(text=f"Query: \"{query}\"\nMemory: \"{mem['text']}\"\n\nRate relevance:")
+                )
+                # Try to parse JSON from response
+                cleaned = resp.strip()
+                if cleaned.startswith("```"):
+                    cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+                result = json.loads(cleaned)
+                mem['relevance'] = min(max(float(result.get('score', 0.5)), 0), 1)
+                mem['relevance_reason'] = result.get('reason', '')
+            except Exception as e:
+                logger.warning(f"Relevance scoring failed for memory {mem['id']}: {e}")
+                mem['relevance'] = float(mem.get('relevance', 0.5))
+                mem['relevance_reason'] = 'Scoring unavailable'
+            scored.append(mem)
+        return scored
+
+    def compute_final_score(self, mem):
+        relevance = float(mem.get('relevance', 0))
+        recency = float(mem.get('recency', 0.5))
+        frequency = float(mem.get('frequency', 0.1))
+        feedback = float(mem.get('feedback', 0.5))
+        return round((relevance * 0.4) + (recency * 0.25) + (frequency * 0.2) + (feedback * 0.15), 4)
+
+    async def filter_by_threshold(self, memories, threshold=0.42):
+        passed = []
+        filtered_out = []
+        for mem in memories:
+            final = self.compute_final_score(mem)
+            mem['final_score'] = final
+            if final >= threshold:
+                passed.append(mem)
+            else:
+                filtered_out.append(mem)
+        return passed, filtered_out
+
+    async def generate_response(self, query, memories, chat_history=None):
+        context = ""
+        if memories:
+            context = "Relevant memories about this user:\n"
+            for mem in memories:
+                context += f"- {mem['text']}\n"
+
+        system_msg = f"""You are a helpful AI assistant with memory capabilities. You remember past interactions and use them to provide personalized responses.
+
+{context}
+
+Use these memories naturally in your response when relevant. Don't explicitly mention 'memories' unless asked. Keep responses concise and helpful."""
+
+        chat = LlmChat(
+            api_key=self.api_key,
+            session_id=f"chat-{uuid.uuid4()}",
+            system_message=system_msg
+        ).with_model("openai", "gpt-4o-mini")
+
+        response = await chat.send_message(UserMessage(text=query))
+        return response
+
+    async def extract_memories(self, query, response):
+        try:
+            extractor = LlmChat(
+                api_key=self.api_key,
+                session_id=f"extractor-{uuid.uuid4()}",
+                system_message="Extract key facts, preferences, or important information from this conversation that should be remembered. Return ONLY a JSON array of strings. Each string is a distinct memory. If nothing worth remembering, return []."
+            ).with_model("openai", "gpt-4o-mini")
+
+            resp = await extractor.send_message(
+                UserMessage(text=f"User: {query}\nAssistant: {response}\n\nExtract memories as JSON array:")
+            )
+            cleaned = resp.strip()
+            if cleaned.startswith("```"):
+                cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+            result = json.loads(cleaned)
+            if isinstance(result, list):
+                return [m for m in result if isinstance(m, str) and m.strip()]
+        except Exception as e:
+            logger.warning(f"Memory extraction failed: {e}")
+        return []
+
+    async def store_memories(self, memory_texts):
+        stored = []
+        for text in memory_texts:
+            mid = str(uuid.uuid4())
+            self.redis_client.hset(f'memory:{mid}', mapping={
+                'text': text,
+                'relevance': '0.5',
+                'recency': '1.0',
+                'frequency': '0.1',
+                'feedback': '0.5',
+                'final_score': '0.5',
+                'usage_count': '0',
+                'active': 'true',
+                'created_at': datetime.now(timezone.utc).isoformat()
+            })
+            self.redis_client.sadd('memories', mid)
+            stored.append({'id': mid, 'text': text})
+        return stored
+
+    def get_all_memories(self):
+        all_ids = self.redis_client.smembers('memories')
+        memories = []
+        for mid in all_ids:
+            data = self.redis_client.hgetall(f'memory:{mid}')
+            if not data:
+                continue
+            memories.append({
+                'id': mid,
+                'text': data.get('text', ''),
+                'relevance': float(data.get('relevance', 0)),
+                'recency': float(data.get('recency', 0.5)),
+                'frequency': float(data.get('frequency', 0.1)),
+                'feedback': float(data.get('feedback', 0.5)),
+                'final_score': float(data.get('final_score', 0)),
+                'usage_count': int(data.get('usage_count', 0)),
+                'active': data.get('active', 'true') == 'true',
+                'created_at': data.get('created_at', '')
+            })
+        memories.sort(key=lambda m: m['created_at'], reverse=True)
+        return memories
+
+    def delete_memory(self, memory_id):
+        self.redis_client.delete(f'memory:{memory_id}')
+        self.redis_client.srem('memories', memory_id)
+
+    def toggle_memory(self, memory_id):
+        current = self.redis_client.hget(f'memory:{memory_id}', 'active')
+        new_val = 'false' if current == 'true' else 'true'
+        self.redis_client.hset(f'memory:{memory_id}', 'active', new_val)
+        return new_val == 'true'
+
+    def update_feedback(self, memory_id, feedback_score):
+        self.redis_client.hset(f'memory:{memory_id}', 'feedback', str(feedback_score))
+        data = self.redis_client.hgetall(f'memory:{memory_id}')
+        if data:
+            final = self.compute_final_score({
+                'relevance': float(data.get('relevance', 0)),
+                'recency': float(data.get('recency', 0.5)),
+                'frequency': float(data.get('frequency', 0.1)),
+                'feedback': feedback_score
+            })
+            self.redis_client.hset(f'memory:{memory_id}', 'final_score', str(final))
+
+    def update_memory_usage(self, memory_ids):
+        for mid in memory_ids:
+            self.redis_client.hincrby(f'memory:{mid}', 'usage_count', 1)
+            usage = int(self.redis_client.hget(f'memory:{mid}', 'usage_count') or 0)
+            freq_score = min(math.log(usage + 1) / 5, 1.0)
+            self.redis_client.hset(f'memory:{mid}', 'frequency', str(round(freq_score, 3)))
+            self.redis_client.hset(f'memory:{mid}', 'recency', '1.0')
+
+        all_ids = self.redis_client.smembers('memories')
+        used_set = set(memory_ids)
+        for mid in all_ids:
+            if mid not in used_set:
+                current = float(self.redis_client.hget(f'memory:{mid}', 'recency') or 0.5)
+                new_recency = max(current * 0.95, 0.01)
+                self.redis_client.hset(f'memory:{mid}', 'recency', str(round(new_recency, 3)))
