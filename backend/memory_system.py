@@ -12,12 +12,24 @@ logger = logging.getLogger(__name__)
 
 class MemorySystem:
     def __init__(self):
-        self.redis_client = redis.Redis(host='localhost', port=6379, decode_responses=True)
+        self.redis_client = redis.Redis(host='localhost', port=6379, decode_responses=True, socket_connect_timeout=2, socket_timeout=2, retry_on_timeout=True)
         self.api_key = os.environ.get('EMERGENT_LLM_KEY')
+
+    def _redis_ok(self):
+        try:
+            self.redis_client.ping()
+            return True
+        except Exception:
+            return False
 
     async def retrieve_memories(self, query, limit=10):
         """Simulate Pinecone retrieval using keyword overlap similarity"""
-        all_ids = self.redis_client.smembers('memories')
+        if not self._redis_ok():
+            return []
+        try:
+            all_ids = self.redis_client.smembers('memories')
+        except Exception:
+            return []
         memories = []
         query_words = set(query.lower().split())
 
@@ -182,10 +194,15 @@ Use these memories naturally in your response when relevant. Don't explicitly me
         }
 
     def get_all_memories(self, agent_id=None):
-        if agent_id:
-            all_ids = self.redis_client.smembers(f'agent:{agent_id}:memories')
-        else:
-            all_ids = self.redis_client.smembers('memories')
+        if not self._redis_ok():
+            return []
+        try:
+            if agent_id:
+                all_ids = self.redis_client.smembers(f'agent:{agent_id}:memories')
+            else:
+                all_ids = self.redis_client.smembers('memories')
+        except Exception:
+            return []
         memories = []
         for mid in all_ids:
             data = self.redis_client.hgetall(f'memory:{mid}')
@@ -196,7 +213,12 @@ Use these memories naturally in your response when relevant. Don't explicitly me
         return memories
 
     def get_memories_for_user(self, user_id, agent_id=None):
-        mem_ids = self.redis_client.smembers(f'user:{user_id}:memories')
+        if not self._redis_ok():
+            return []
+        try:
+            mem_ids = self.redis_client.smembers(f'user:{user_id}:memories')
+        except Exception:
+            return []
         memories = []
         for mid in mem_ids:
             data = self.redis_client.hgetall(f'memory:{mid}')
@@ -208,7 +230,12 @@ Use these memories naturally in your response when relevant. Don't explicitly me
         return memories
 
     def get_memories_for_agent(self, agent_id):
-        mem_ids = self.redis_client.smembers(f'agent:{agent_id}:memories')
+        if not self._redis_ok():
+            return []
+        try:
+            mem_ids = self.redis_client.smembers(f'agent:{agent_id}:memories')
+        except Exception:
+            return []
         memories = []
         for mid in mem_ids:
             data = self.redis_client.hgetall(f'memory:{mid}')
@@ -218,49 +245,65 @@ Use these memories naturally in your response when relevant. Don't explicitly me
         return memories
 
     def get_all_user_ids(self):
-        """Get all unique user IDs from memories"""
-        all_ids = self.redis_client.smembers('memories')
-        user_ids = set()
-        for mid in all_ids:
-            uid = self.redis_client.hget(f'memory:{mid}', 'user_id')
-            if uid:
-                user_ids.add(uid)
-        return list(user_ids)
+        if not self._redis_ok():
+            return []
+        try:
+            all_ids = self.redis_client.smembers('memories')
+            user_ids = set()
+            for mid in all_ids:
+                uid = self.redis_client.hget(f'memory:{mid}', 'user_id')
+                if uid:
+                    user_ids.add(uid)
+            return list(user_ids)
+        except Exception:
+            return []
 
     def delete_memory(self, memory_id):
-        self.redis_client.delete(f'memory:{memory_id}')
-        self.redis_client.srem('memories', memory_id)
+        try:
+            self.redis_client.delete(f'memory:{memory_id}')
+            self.redis_client.srem('memories', memory_id)
+        except Exception:
+            pass
 
     def toggle_memory(self, memory_id):
-        current = self.redis_client.hget(f'memory:{memory_id}', 'active')
-        new_val = 'false' if current == 'true' else 'true'
-        self.redis_client.hset(f'memory:{memory_id}', 'active', new_val)
-        return new_val == 'true'
+        try:
+            current = self.redis_client.hget(f'memory:{memory_id}', 'active')
+            new_val = 'false' if current == 'true' else 'true'
+            self.redis_client.hset(f'memory:{memory_id}', 'active', new_val)
+            return new_val == 'true'
+        except Exception:
+            return True
 
     def update_feedback(self, memory_id, feedback_score):
-        self.redis_client.hset(f'memory:{memory_id}', 'feedback', str(feedback_score))
-        data = self.redis_client.hgetall(f'memory:{memory_id}')
-        if data:
-            final = self.compute_final_score({
-                'relevance': float(data.get('relevance', 0)),
-                'recency': float(data.get('recency', 0.5)),
-                'frequency': float(data.get('frequency', 0.1)),
-                'feedback': feedback_score
-            })
-            self.redis_client.hset(f'memory:{memory_id}', 'final_score', str(final))
+        try:
+            self.redis_client.hset(f'memory:{memory_id}', 'feedback', str(feedback_score))
+            data = self.redis_client.hgetall(f'memory:{memory_id}')
+            if data:
+                final = self.compute_final_score({
+                    'relevance': float(data.get('relevance', 0)),
+                    'recency': float(data.get('recency', 0.5)),
+                    'frequency': float(data.get('frequency', 0.1)),
+                    'feedback': feedback_score
+                })
+                self.redis_client.hset(f'memory:{memory_id}', 'final_score', str(final))
+        except Exception:
+            pass
 
     def update_memory_usage(self, memory_ids):
-        for mid in memory_ids:
-            self.redis_client.hincrby(f'memory:{mid}', 'usage_count', 1)
-            usage = int(self.redis_client.hget(f'memory:{mid}', 'usage_count') or 0)
-            freq_score = min(math.log(usage + 1) / 5, 1.0)
-            self.redis_client.hset(f'memory:{mid}', 'frequency', str(round(freq_score, 3)))
-            self.redis_client.hset(f'memory:{mid}', 'recency', '1.0')
+        try:
+            for mid in memory_ids:
+                self.redis_client.hincrby(f'memory:{mid}', 'usage_count', 1)
+                usage = int(self.redis_client.hget(f'memory:{mid}', 'usage_count') or 0)
+                freq_score = min(math.log(usage + 1) / 5, 1.0)
+                self.redis_client.hset(f'memory:{mid}', 'frequency', str(round(freq_score, 3)))
+                self.redis_client.hset(f'memory:{mid}', 'recency', '1.0')
 
-        all_ids = self.redis_client.smembers('memories')
-        used_set = set(memory_ids)
-        for mid in all_ids:
-            if mid not in used_set:
-                current = float(self.redis_client.hget(f'memory:{mid}', 'recency') or 0.5)
-                new_recency = max(current * 0.95, 0.01)
-                self.redis_client.hset(f'memory:{mid}', 'recency', str(round(new_recency, 3)))
+            all_ids = self.redis_client.smembers('memories')
+            used_set = set(memory_ids)
+            for mid in all_ids:
+                if mid not in used_set:
+                    current = float(self.redis_client.hget(f'memory:{mid}', 'recency') or 0.5)
+                    new_recency = max(current * 0.95, 0.01)
+                    self.redis_client.hset(f'memory:{mid}', 'recency', str(round(new_recency, 3)))
+        except Exception:
+            pass

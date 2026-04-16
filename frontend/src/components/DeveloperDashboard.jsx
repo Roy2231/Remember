@@ -286,7 +286,7 @@ export default function DeveloperDashboard() {
                     <Shield size={16} className="text-yellow-400" />
                     <h1 className="text-lg font-heading font-medium text-zinc-100">Developer Dashboard</h1>
                 </div>
-                {stats && (
+                {stats ? (
                     <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3 mb-4">
                         <StatCard icon={Users} label="Users" value={stats.total_users} color="text-blue-400" />
                         <StatCard icon={Database} label="Memories" value={stats.total_memories} color="text-emerald-400" />
@@ -295,6 +295,15 @@ export default function DeveloperDashboard() {
                         <StatCard icon={Key} label="API Keys" value={stats.total_api_keys} color="text-cyan-400" />
                         <StatCard icon={Activity} label="API Calls" value={stats.total_api_calls} color="text-rose-400" />
                         <StatCard icon={Clock} label="Sessions" value={stats.total_sessions} color="text-zinc-400" />
+                    </div>
+                ) : (
+                    <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3 mb-4">
+                        {Array.from({length: 7}).map((_, i) => (
+                            <div key={i} className="bg-zinc-900 border border-zinc-800 rounded-sm p-4 animate-pulse">
+                                <div className="h-3 w-16 bg-zinc-800 rounded-sm mb-2" />
+                                <div className="h-6 w-10 bg-zinc-800 rounded-sm" />
+                            </div>
+                        ))}
                     </div>
                 )}
             </div>
