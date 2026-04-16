@@ -6,8 +6,11 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import {
     Users, Database, Activity, Key, Search, Copy, Plus, Trash2, Eye,
-    ChevronRight, MessageSquare, Clock, ThumbsUp, ThumbsDown, Check, Shield
+    ChevronRight, MessageSquare, Clock, ThumbsUp, ThumbsDown, Check, Shield,
+    HardDrive, BarChart3
 } from 'lucide-react';
+import ConnectDatabase from '@/components/ConnectDatabase';
+import EvaluationDashboard from '@/components/EvaluationDashboard';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -308,6 +311,14 @@ export default function DeveloperDashboard() {
                                 data-testid="dashboard-tab-api-keys">
                                 <Key size={12} className="mr-1.5" />API Keys
                             </TabsTrigger>
+                            <TabsTrigger value="connect-db" className="rounded-none text-xs data-[state=active]:bg-transparent data-[state=active]:text-zinc-200 data-[state=active]:shadow-none text-zinc-500 hover:text-zinc-400 border-b-2 border-transparent data-[state=active]:border-emerald-500 px-4"
+                                data-testid="dashboard-tab-connect-db">
+                                <HardDrive size={12} className="mr-1.5" />Connect DB
+                            </TabsTrigger>
+                            <TabsTrigger value="evaluation" className="rounded-none text-xs data-[state=active]:bg-transparent data-[state=active]:text-zinc-200 data-[state=active]:shadow-none text-zinc-500 hover:text-zinc-400 border-b-2 border-transparent data-[state=active]:border-violet-500 px-4"
+                                data-testid="dashboard-tab-evaluation">
+                                <BarChart3 size={12} className="mr-1.5" />Evaluation
+                            </TabsTrigger>
                         </TabsList>
                     </div>
 
@@ -410,6 +421,14 @@ export default function DeveloperDashboard() {
                                 <ApiKeyManager />
                             </div>
                         </ScrollArea>
+                    </TabsContent>
+
+                    <TabsContent value="connect-db" className="flex-1 mt-0 overflow-hidden">
+                        <ConnectDatabase />
+                    </TabsContent>
+
+                    <TabsContent value="evaluation" className="flex-1 mt-0 overflow-hidden">
+                        <EvaluationDashboard />
                     </TabsContent>
                 </Tabs>
             </div>

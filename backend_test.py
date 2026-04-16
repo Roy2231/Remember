@@ -905,6 +905,125 @@ class AIMemorySystemTester:
 
         return False
 
+    def test_eval_metrics(self):
+        """Test GET /api/dashboard/eval/metrics"""
+        print("\n🔍 Testing evaluation metrics endpoint...")
+        success, response = self.run_test(
+            "Evaluation Metrics",
+            "GET",
+            "dashboard/eval/metrics",
+            200
+        )
+        if success and isinstance(response, dict):
+            # Validate response structure
+            required_fields = ['total_executions', 'avg_total_latency_ms', 'memory_hit_rate', 'node_latencies']
+            missing_fields = [f for f in required_fields if f not in response]
+            if missing_fields:
+                print(f"   ⚠️  Missing fields in response: {missing_fields}")
+                return False
+            
+            print(f"   📊 Metrics: {response.get('total_executions', 0)} executions, "
+                  f"{response.get('avg_total_latency_ms', 0):.1f}ms avg latency, "
+                  f"{response.get('memory_hit_rate', 0):.1f}% hit rate")
+            
+            # Check node latencies structure
+            node_latencies = response.get('node_latencies', {})
+            if node_latencies:
+                print(f"   📈 Node latencies available for: {list(node_latencies.keys())}")
+                # Validate node latency structure
+                for node_id, data in node_latencies.items():
+                    required_node_fields = ['avg_ms', 'p50_ms', 'p95_ms', 'count']
+                    missing_node_fields = [f for f in required_node_fields if f not in data]
+                    if missing_node_fields:
+                        print(f"   ⚠️  Missing fields in node {node_id}: {missing_node_fields}")
+                        return False
+            
+            return True
+        return success
+
+    def test_benchmark_results(self):
+        """Test GET /api/dashboard/eval/benchmark/results"""
+        print("\n🔍 Testing benchmark results endpoint...")
+        success, response = self.run_test(
+            "Benchmark Results",
+            "GET",
+            "dashboard/eval/benchmark/results",
+            200
+        )
+        if success and isinstance(response, list):
+            print(f"   📋 Found {len(response)} benchmark runs")
+            if response:
+                latest = response[0]
+                required_run_fields = ['id', 'timestamp', 'total_cases', 'passed', 'failed', 'results']
+                missing_run_fields = [f for f in required_run_fields if f not in latest]
+                if missing_run_fields:
+                    print(f"   ⚠️  Missing fields in benchmark run: {missing_run_fields}")
+                    return False
+                
+                print(f"   Latest run: {latest.get('passed', 0)}/{latest.get('total_cases', 0)} passed, "
+                      f"{latest.get('total_time_ms', 0):.0f}ms")
+                
+                # Validate individual results structure
+                results = latest.get('results', [])
+                if results:
+                    first_result = results[0]
+                    required_result_fields = ['id', 'name', 'category', 'query', 'passed', 'overall_score']
+                    missing_result_fields = [f for f in required_result_fields if f not in first_result]
+                    if missing_result_fields:
+                        print(f"   ⚠️  Missing fields in benchmark result: {missing_result_fields}")
+                        return False
+            
+            return True
+        return success
+
+    def test_run_benchmark(self):
+        """Test POST /api/dashboard/eval/benchmark (WARNING: takes 3-5 seconds)"""
+        print("\n🔍 Testing benchmark execution endpoint...")
+        print("   ⚠️  This test takes 3-5 seconds as it makes LLM calls...")
+        success, response = self.run_test(
+            "Run Benchmark Suite",
+            "POST",
+            "dashboard/eval/benchmark",
+            200
+        )
+        if success and isinstance(response, dict):
+            # Validate benchmark response structure
+            required_fields = ['id', 'timestamp', 'total_cases', 'passed', 'failed', 'results']
+            missing_fields = [f for f in required_fields if f not in response]
+            if missing_fields:
+                print(f"   ⚠️  Missing fields in benchmark response: {missing_fields}")
+                return False
+            
+            print(f"   🎯 Benchmark completed: {response.get('passed', 0)}/{response.get('total_cases', 0)} passed")
+            print(f"   ⏱️  Total time: {response.get('total_time_ms', 0):.0f}ms")
+            
+            # Check individual test results
+            results = response.get('results', [])
+            if results:
+                categories = {}
+                for result in results:
+                    cat = result.get('category', 'unknown')
+                    if cat not in categories:
+                        categories[cat] = {'passed': 0, 'total': 0}
+                    categories[cat]['total'] += 1
+                    if result.get('passed', False):
+                        categories[cat]['passed'] += 1
+                
+                print("   📊 Results by category:")
+                for cat, stats in categories.items():
+                    print(f"      {cat}: {stats['passed']}/{stats['total']}")
+                
+                # Validate that we have expected categories
+                expected_categories = ['question_answering', 'retrieval_quality', 'multi_hop_reasoning', 'memory_consistency']
+                found_categories = set(categories.keys())
+                missing_categories = set(expected_categories) - found_categories
+                if missing_categories:
+                    print(f"   ⚠️  Missing expected categories: {missing_categories}")
+                    return False
+            
+            return True
+        return success
+
 def main():
     print("🚀 Starting AI Memory System Backend Tests")
     print("=" * 50)
@@ -935,6 +1054,10 @@ def main():
         tester.test_hook_context_endpoint,
         tester.test_hook_process_endpoint,
         tester.test_api_key_revocation,
+        # New evaluation endpoints tests
+        tester.test_eval_metrics,
+        tester.test_benchmark_results,
+        tester.test_run_benchmark,
     ]
     
     for test in tests:
