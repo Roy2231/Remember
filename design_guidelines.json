@@ -1,76 +1,98 @@
 {
   "theme": "dark",
-  "archetype": "4 (Swiss & High-Contrast) - Dark Mode Technical Variant",
-  "typography": {
-    "headings": "IBM Plex Sans",
-    "body": "Inter",
-    "monospace": "JetBrains Mono",
-    "hierarchy": {
-      "h1": "text-2xl sm:text-3xl tracking-tight font-medium text-zinc-50",
-      "h2": "text-xl sm:text-2xl tracking-tight font-medium text-zinc-50",
-      "h3": "text-lg sm:text-xl font-medium text-zinc-100",
-      "body": "text-sm text-zinc-300",
-      "labels": "text-xs tracking-[0.2em] uppercase font-semibold text-zinc-500",
-      "code": "text-xs font-mono text-zinc-400"
-    }
-  },
+  "archetype": "Archetype 4 (Swiss & High-Contrast - Dark)",
+  "design_philosophy": "Technical Minimalist. 'Remember' is an AI memory system platform for developers. The UI drops generic AI blue/purple for a stark, authoritative, control-room aesthetic. It uses high-contrast Warning Yellow and Pure Black to create a precision-engineered feel. Color is used solely as a function of data and interaction, not decoration.",
   "colors": {
-    "background": "bg-zinc-950",
-    "panel": "bg-zinc-900",
-    "border": "border-zinc-800",
-    "text_primary": "text-zinc-50",
-    "text_secondary": "text-zinc-400",
-    "accents": {
-      "retrieved": "text-blue-400 bg-blue-400/10 border-blue-400/20",
-      "extracted": "text-emerald-400 bg-emerald-400/10 border-emerald-400/20",
-      "filtered": "text-zinc-500 bg-zinc-500/10 border-zinc-500/20",
-      "threshold": "text-amber-400 bg-amber-400/10 border-amber-400/20"
-    }
+    "background": "#000000",
+    "surface": "#09090B",
+    "surface_elevated": "#18181B",
+    "primary": "#FACC15",
+    "primary_foreground": "#000000",
+    "secondary": "#27272A",
+    "secondary_foreground": "#F4F4F5",
+    "accent": "#E53935",
+    "accent_foreground": "#FFFFFF",
+    "muted": "#27272A",
+    "muted_foreground": "#A1A1AA",
+    "border": "#27272A",
+    "input": "#27272A",
+    "ring": "#FACC15",
+    "success": "#4ADE80",
+    "warning": "#FACC15",
+    "error": "#E53935",
+    "info": "#3B82F6"
   },
-  "layout_and_spacing": {
-    "grid_strategy": "Control Room Grid (Dense, Data-Heavy, utilized 100% viewport height, no jagged bottoms)",
-    "container_padding": "p-4 sm:p-6",
-    "panel_gap": "gap-0",
-    "border_radius": "rounded-md (subtle roundness, max 8px)",
-    "structure": {
-      "overall": "h-screen w-full flex overflow-hidden bg-zinc-950 text-zinc-50",
-      "left_panel": "w-[300px] h-full border-r border-zinc-800 flex flex-col shrink-0",
-      "center_panel": "flex-1 h-full relative flex flex-col min-w-0",
-      "right_panel": "w-[350px] h-full border-l border-zinc-800 flex flex-col shrink-0"
-    }
+  "typography": {
+    "font_family": {
+      "heading": "'IBM Plex Sans', sans-serif",
+      "body": "'IBM Plex Sans', sans-serif",
+      "mono": "'JetBrains Mono', monospace"
+    },
+    "scale": {
+      "h1": "text-4xl sm:text-5xl lg:text-6xl tracking-tighter font-medium",
+      "h2": "text-2xl sm:text-3xl lg:text-4xl tracking-tight font-medium",
+      "h3": "text-xl sm:text-2xl tracking-tight font-medium",
+      "h4": "text-lg sm:text-xl tracking-tight font-medium",
+      "body": "text-base leading-relaxed text-zinc-300",
+      "small": "text-sm text-zinc-400",
+      "overline": "text-xs font-mono uppercase tracking-[0.2em] text-zinc-500",
+      "code": "font-mono text-sm tracking-tight"
+    },
+    "instructions": "Headings must never use 'Inter'. All data points, IDs, timestamps, and execution logs must use the mono font. Keep font weights light (300) to medium (500) rather than standard bold for a sophisticated editorial tech feel."
+  },
+  "spacing_and_layout": {
+    "landing_page": "Generous spacing. Use bento grids with intentional empty space. Maximize contrast.",
+    "dashboard": "Tight, high-density 'Control Room' grids (gap-4). Every pixel counts. Use border-collapse patterns or 1px grid lines separating sections.",
+    "corners": "Sharp. Use rounded-none or maximum rounded-sm (2px) for interactive elements. Absolutely no soft pill shapes.",
+    "borders": "1px solid border-zinc-800 for cards, sections, and tables.",
+    "shadows": "Remove default soft shadows (shadow-none). Depth is created by 1px borders and slight background lightness shifts, not dropshadows. Exceptions for focus rings or glowing execution nodes."
   },
   "components": {
-    "chat_interface": "Minimalist chat. User bubbles: bg-zinc-800 text-zinc-50. AI bubbles: transparent with 2px solid left border (border-zinc-600) text-zinc-300. Font: Inter.",
-    "execution_visualizer": "React Flow canvas in center panel. Dark mode enabled (`colorMode='dark'`). Custom nodes using HTML/Tailwind. Node style: bg-zinc-900 border border-zinc-800 p-3 rounded-md shadow-sm. Use JetBrains Mono for node data/scores. Active node: ring-1 ring-blue-500.",
-    "memory_inspector": "Dense list. Use Shadcn ScrollArea. Each memory item: p-3 border-b border-zinc-800/50 hover:bg-zinc-800/30 transition-colors. Show scores in monospace badges.",
-    "live_score_simulator": "Use Shadcn Sliders. Labels in uppercase tracking-wide. Display live values (e.g., 0.42) next to sliders in monospace. Accent color matching the threshold (amber).",
-    "buttons": "Shadcn Button. Primary: bg-zinc-100 text-zinc-900 hover:bg-zinc-300. Secondary: bg-transparent border border-zinc-800 hover:bg-zinc-800 hover:text-zinc-50.",
-    "badges": "Minimalist badges. 1px solid stroke with transparent or 10% opacity background. e.g., border-emerald-500/30 bg-emerald-500/10 text-emerald-400."
+    "buttons": "Flat, sharp edges. Primary CTA: bg-yellow-400 text-black hover:bg-yellow-500. Add 1px offset ring on focus.",
+    "cards": "Cardless layout preferred, or flat border with bg-zinc-950. No hover lift, just border color change (hover:border-zinc-500).",
+    "forms_inputs": "Shadcn UI customized for sharp corners (rounded-none). Focus state must use the primary yellow ring.",
+    "badges": "Square borders, monochromatic text (e.g., bg-zinc-900 border border-zinc-800 text-zinc-300 font-mono text-xs).",
+    "tabs": "Minimalist underline style. Active tab gets a yellow 2px bottom border, inactive gets zinc-800.",
+    "execution_pipeline": "Represent nodes as square mono-spaced blocks. Active/running node gets a box-shadow glow (e.g., shadow-[0_0_15px_rgba(250,204,21,0.2)] border-yellow-400).",
+    "memory_inspector": "Monospace JSON-like tree view. Score bars should be harsh, flat linear gradients or solid blocks (e.g., Red for low, Yellow for medium, Green for high) resembling terminal storage output."
   },
-  "interactions_and_motion": {
-    "hover": "Subtle background shifts. ALWAYS explicitly set text color on hover. e.g., hover:bg-zinc-800 hover:text-white",
-    "node_execution": "Animate React Flow edges using `animated: true`. When a node executes, pulse its border using Tailwind `animate-pulse` or add a tracing beam effect.",
-    "focus": "focus-visible:ring-1 focus-visible:ring-zinc-400 focus-visible:outline-none focus-visible:ring-offset-0 focus-visible:ring-offset-transparent"
+  "motion": {
+    "hover": "Instant or very fast (100ms) border/background color swaps. No bouncy scaling.",
+    "page_transition": "Simple fade-in. Keep it snappy and functional.",
+    "data_loading": "Use ASCII art loaders, terminal block cursors (animate-pulse), or simple top linear progress bars."
   },
-  "assets": {
-    "icons": "lucide-react (Data-focused icons: Database, GitBranch, Cpu, Activity, Sliders, MessageSquare, Trash2, Search)",
-    "image_urls": [
+  "media": {
+    "icons": "Use @phosphor-icons/react (regular or light weight) or lucide-react. Keep them sharp and structural.",
+    "images": [
       {
-        "url": "https://images.unsplash.com/photo-1760143769741-9a215acf44cf?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDk1Nzh8MHwxfHNlYXJjaHwyfHxtaW5pbWFsaXN0JTIwYWJzdHJhY3QlMjBnZW9tZXRyeSUyMGRhcmt8ZW58MHx8fHwxNzc2MzMxOTEwfDA&ixlib=rb-4.1.0&q=85",
-        "category": "background",
-        "description": "Abstract minimalist blue geometry. Use selectively as a faint background image (opacity-5) in the React Flow canvas to give it texture."
+        "category": "hero_background",
+        "url": "https://static.prod-images.emergentagent.com/jobs/9de7291b-0c10-419d-a09d-8974f982c028/images/9ca797c2b97d31de137560eb8260cba83f3da128fb5b0f78f1ec2f1f7a2165d6.png",
+        "description": "Abstract high-end 3D visualization of a neural network or memory execution pipeline in dark mode with technical amber nodes. Use this with low opacity in the landing page hero."
+      },
+      {
+        "category": "user_avatar_1",
+        "url": "https://images.unsplash.com/photo-1707396174323-dd31d3dd4a97?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2Njd8MHwxfHNlYXJjaHw0fHxkZXZlbG9wZXIlMjBhdmF0YXIlMjBwb3J0cmFpdHxlbnwwfHx8fDE3NzYzNTM0ODl8MA&ixlib=rb-4.1.0&q=85",
+        "description": "Developer portrait for users table or profile."
+      },
+      {
+        "category": "user_avatar_2",
+        "url": "https://images.unsplash.com/photo-1707396172424-f3293f788364?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2Njd8MHwxfHNlYXJjaHwxfHxkZXZlbG9wZXIlMjBhdmF0YXIlMjBwb3J0cmFpdHxlbnwwfHx8fDE3NzYzNTM0ODl8MA&ixlib=rb-4.1.0&q=85",
+        "description": "Developer portrait for users table or profile."
+      },
+      {
+        "category": "user_avatar_3",
+        "url": "https://images.unsplash.com/photo-1740252117013-4fb21771e7ca?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2Njd8MHwxfHNlYXJjaHwzfHxkZXZlbG9wZXIlMjBhdmF0YXIlMjBwb3J0cmFpdHxlbnwwfHx8fDE3NzYzNTM0ODl8MA&ixlib=rb-4.1.0&q=85",
+        "description": "Developer portrait for users table or profile."
       }
     ]
   },
-  "testing": {
-    "data_testid_rules": "All interactive elements MUST have role-based data-testid (e.g., data-testid='chat-submit-button', data-testid='memory-slider-threshold', data-testid='memory-list-item')."
+  "pages": {
+    "landing": "Feature a massive, stark typography hero section 'Memory layer for AI Agents.' Overlap with the hero abstract image (30% opacity). Simple 1-step Google OAuth login embedded or via top right.",
+    "dashboard_shell": "Left sidebar or top nav with absolute minimal decoration. Current active state indicated by a left 2px solid yellow border.",
+    "playground": "Split pane design. Left: Chat interface (monospaced inputs). Right: Execution Pipeline Visualizer and Memory Inspector.",
+    "integration_docs": "Bento grid of code snippets and terminal commands."
   },
-  "instructions_to_main_agent": [
-    "Force dark mode by adding 'dark' class to the main html/body element or within a wrapper. It must be permanently dark.",
-    "Implement a strict 'Control Room' grid: h-screen layout with 3 vertical columns (Left: Chat, Center: React Flow, Right: Memory/Sliders). No page scroll, only container scrolling (overflow-y-auto).",
-    "Use @xyflow/react for the Execution Visualizer. Ensure you set colorMode='dark' on ReactFlow.",
-    "Do NOT use 'Inter' for headings. Use IBM Plex Sans for headings, Inter for body text, and JetBrains Mono for data/numbers/JSON payloads.",
-    "Use standard Shadcn components (Slider, Card, ScrollArea, Badge, Button, Input) but restyle them to remove excessive padding and ensure sharp, technical borders (max rounded-md).",
-    "Apply 'data-testid' to ALL buttons, sliders, input fields, and memory list items."
-  ]
+  "testing": {
+    "rules": "All interactive elements (buttons, nav links, form fields, tabs) MUST have data-testid attributes in kebab-case."
+  }
 }
