@@ -1,0 +1,76 @@
+{
+  "theme": "dark",
+  "archetype": "4 (Swiss & High-Contrast) - Dark Mode Technical Variant",
+  "typography": {
+    "headings": "IBM Plex Sans",
+    "body": "Inter",
+    "monospace": "JetBrains Mono",
+    "hierarchy": {
+      "h1": "text-2xl sm:text-3xl tracking-tight font-medium text-zinc-50",
+      "h2": "text-xl sm:text-2xl tracking-tight font-medium text-zinc-50",
+      "h3": "text-lg sm:text-xl font-medium text-zinc-100",
+      "body": "text-sm text-zinc-300",
+      "labels": "text-xs tracking-[0.2em] uppercase font-semibold text-zinc-500",
+      "code": "text-xs font-mono text-zinc-400"
+    }
+  },
+  "colors": {
+    "background": "bg-zinc-950",
+    "panel": "bg-zinc-900",
+    "border": "border-zinc-800",
+    "text_primary": "text-zinc-50",
+    "text_secondary": "text-zinc-400",
+    "accents": {
+      "retrieved": "text-blue-400 bg-blue-400/10 border-blue-400/20",
+      "extracted": "text-emerald-400 bg-emerald-400/10 border-emerald-400/20",
+      "filtered": "text-zinc-500 bg-zinc-500/10 border-zinc-500/20",
+      "threshold": "text-amber-400 bg-amber-400/10 border-amber-400/20"
+    }
+  },
+  "layout_and_spacing": {
+    "grid_strategy": "Control Room Grid (Dense, Data-Heavy, utilized 100% viewport height, no jagged bottoms)",
+    "container_padding": "p-4 sm:p-6",
+    "panel_gap": "gap-0",
+    "border_radius": "rounded-md (subtle roundness, max 8px)",
+    "structure": {
+      "overall": "h-screen w-full flex overflow-hidden bg-zinc-950 text-zinc-50",
+      "left_panel": "w-[300px] h-full border-r border-zinc-800 flex flex-col shrink-0",
+      "center_panel": "flex-1 h-full relative flex flex-col min-w-0",
+      "right_panel": "w-[350px] h-full border-l border-zinc-800 flex flex-col shrink-0"
+    }
+  },
+  "components": {
+    "chat_interface": "Minimalist chat. User bubbles: bg-zinc-800 text-zinc-50. AI bubbles: transparent with 2px solid left border (border-zinc-600) text-zinc-300. Font: Inter.",
+    "execution_visualizer": "React Flow canvas in center panel. Dark mode enabled (`colorMode='dark'`). Custom nodes using HTML/Tailwind. Node style: bg-zinc-900 border border-zinc-800 p-3 rounded-md shadow-sm. Use JetBrains Mono for node data/scores. Active node: ring-1 ring-blue-500.",
+    "memory_inspector": "Dense list. Use Shadcn ScrollArea. Each memory item: p-3 border-b border-zinc-800/50 hover:bg-zinc-800/30 transition-colors. Show scores in monospace badges.",
+    "live_score_simulator": "Use Shadcn Sliders. Labels in uppercase tracking-wide. Display live values (e.g., 0.42) next to sliders in monospace. Accent color matching the threshold (amber).",
+    "buttons": "Shadcn Button. Primary: bg-zinc-100 text-zinc-900 hover:bg-zinc-300. Secondary: bg-transparent border border-zinc-800 hover:bg-zinc-800 hover:text-zinc-50.",
+    "badges": "Minimalist badges. 1px solid stroke with transparent or 10% opacity background. e.g., border-emerald-500/30 bg-emerald-500/10 text-emerald-400."
+  },
+  "interactions_and_motion": {
+    "hover": "Subtle background shifts. ALWAYS explicitly set text color on hover. e.g., hover:bg-zinc-800 hover:text-white",
+    "node_execution": "Animate React Flow edges using `animated: true`. When a node executes, pulse its border using Tailwind `animate-pulse` or add a tracing beam effect.",
+    "focus": "focus-visible:ring-1 focus-visible:ring-zinc-400 focus-visible:outline-none focus-visible:ring-offset-0 focus-visible:ring-offset-transparent"
+  },
+  "assets": {
+    "icons": "lucide-react (Data-focused icons: Database, GitBranch, Cpu, Activity, Sliders, MessageSquare, Trash2, Search)",
+    "image_urls": [
+      {
+        "url": "https://images.unsplash.com/photo-1760143769741-9a215acf44cf?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDk1Nzh8MHwxfHNlYXJjaHwyfHxtaW5pbWFsaXN0JTIwYWJzdHJhY3QlMjBnZW9tZXRyeSUyMGRhcmt8ZW58MHx8fHwxNzc2MzMxOTEwfDA&ixlib=rb-4.1.0&q=85",
+        "category": "background",
+        "description": "Abstract minimalist blue geometry. Use selectively as a faint background image (opacity-5) in the React Flow canvas to give it texture."
+      }
+    ]
+  },
+  "testing": {
+    "data_testid_rules": "All interactive elements MUST have role-based data-testid (e.g., data-testid='chat-submit-button', data-testid='memory-slider-threshold', data-testid='memory-list-item')."
+  },
+  "instructions_to_main_agent": [
+    "Force dark mode by adding 'dark' class to the main html/body element or within a wrapper. It must be permanently dark.",
+    "Implement a strict 'Control Room' grid: h-screen layout with 3 vertical columns (Left: Chat, Center: React Flow, Right: Memory/Sliders). No page scroll, only container scrolling (overflow-y-auto).",
+    "Use @xyflow/react for the Execution Visualizer. Ensure you set colorMode='dark' on ReactFlow.",
+    "Do NOT use 'Inter' for headings. Use IBM Plex Sans for headings, Inter for body text, and JetBrains Mono for data/numbers/JSON payloads.",
+    "Use standard Shadcn components (Slider, Card, ScrollArea, Badge, Button, Input) but restyle them to remove excessive padding and ensure sharp, technical borders (max rounded-md).",
+    "Apply 'data-testid' to ALL buttons, sliders, input fields, and memory list items."
+  ]
+}
