@@ -46,13 +46,25 @@ function App() {
     }, [fetchMemories, fetchHistory]);
 
     const handleSendMessage = useCallback(async (text) => {
+        const tempId = 'temp-' + Date.now();
+        // Optimistic: show user message immediately
+        setMessages(prev => [...prev, {
+            id: tempId,
+            message: text,
+            response: null,
+            execution_id: null,
+            used_memories: [],
+            discarded_memories: [],
+            pending: true,
+        }]);
         setLoading(true);
         try {
             const res = await axios.post(`${API}/chat`, {
                 message: text,
                 session_id: sessionId,
-            });
-            setMessages(prev => [...prev, res.data]);
+            }, { timeout: 60000 });
+            // Replace temp message with real response
+            setMessages(prev => prev.map(m => m.id === tempId ? res.data : m));
 
             // Fetch execution trace
             if (res.data.execution_id) {
@@ -64,6 +76,12 @@ function App() {
             fetchMemories();
         } catch (e) {
             console.error('Chat error:', e);
+            // Update temp message with error
+            setMessages(prev => prev.map(m => m.id === tempId ? {
+                ...m,
+                response: 'Failed to get response. Please try again.',
+                pending: false,
+            } : m));
         } finally {
             setLoading(false);
         }

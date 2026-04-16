@@ -54,40 +54,51 @@ export default function ChatPanel({ messages, onSendMessage, onViewExecution, lo
                                     {msg.message}
                                 </div>
                             </div>
-                            {/* AI response */}
-                            <div className="flex justify-start">
-                                <div className="border-l-2 border-zinc-600 pl-3 max-w-[90%]">
-                                    <p className="text-sm text-zinc-300 leading-relaxed" data-testid={`ai-msg-${msg.id}`}>
-                                        {msg.response}
-                                    </p>
-                                    {/* Memory badges */}
-                                    <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                                        {msg.used_memories && msg.used_memories.length > 0 && (
-                                            <Badge
-                                                className="text-[10px] px-1.5 py-0 border-blue-500/30 bg-blue-500/10 text-blue-400 cursor-default"
-                                                variant="outline"
-                                            >
-                                                <Database size={9} className="mr-1" />
-                                                {msg.used_memories.length} memories used
-                                            </Badge>
-                                        )}
-                                        {msg.execution_id && (
-                                            <Badge
-                                                className="text-[10px] px-1.5 py-0 border-zinc-600 bg-transparent text-zinc-500 cursor-pointer hover:text-zinc-300 hover:border-zinc-500 transition-colors"
-                                                variant="outline"
-                                                onClick={() => onViewExecution(msg.execution_id)}
-                                                data-testid={`view-exec-${msg.id}`}
-                                            >
-                                                <Eye size={9} className="mr-1" />
-                                                trace
-                                            </Badge>
-                                        )}
+                            {/* AI response or loading */}
+                            {msg.pending && !msg.response ? (
+                                <div className="flex justify-start">
+                                    <div className="border-l-2 border-blue-500/40 pl-3">
+                                        <div className="flex items-center gap-2 text-xs text-zinc-500">
+                                            <Loader2 size={12} className="animate-spin text-blue-400" />
+                                            <span>Processing pipeline...</span>
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
+                            ) : msg.response && (
+                                <div className="flex justify-start">
+                                    <div className="border-l-2 border-zinc-600 pl-3 max-w-[90%]">
+                                        <p className="text-sm text-zinc-300 leading-relaxed" data-testid={`ai-msg-${msg.id}`}>
+                                            {msg.response}
+                                        </p>
+                                        {/* Memory badges */}
+                                        <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                                            {msg.used_memories && msg.used_memories.length > 0 && (
+                                                <Badge
+                                                    className="text-[10px] px-1.5 py-0 border-blue-500/30 bg-blue-500/10 text-blue-400 cursor-default"
+                                                    variant="outline"
+                                                >
+                                                    <Database size={9} className="mr-1" />
+                                                    {msg.used_memories.length} memories used
+                                                </Badge>
+                                            )}
+                                            {msg.execution_id && (
+                                                <Badge
+                                                    className="text-[10px] px-1.5 py-0 border-zinc-600 bg-transparent text-zinc-500 cursor-pointer hover:text-zinc-300 hover:border-zinc-500 transition-colors"
+                                                    variant="outline"
+                                                    onClick={() => onViewExecution(msg.execution_id)}
+                                                    data-testid={`view-exec-${msg.id}`}
+                                                >
+                                                    <Eye size={9} className="mr-1" />
+                                                    trace
+                                                </Badge>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     ))}
-                    {loading && (
+                    {loading && messages.length === 0 && (
                         <div className="flex justify-start">
                             <div className="border-l-2 border-blue-500/40 pl-3">
                                 <div className="flex items-center gap-2 text-xs text-zinc-500">
