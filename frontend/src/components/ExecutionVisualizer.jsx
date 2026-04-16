@@ -114,8 +114,8 @@ export default function ExecutionVisualizer({ execution }) {
             <div className="flex-1 h-full flex items-center justify-center bg-zinc-950" data-testid="execution-placeholder">
                 <div className="text-center space-y-3">
                     <Activity size={32} className="text-zinc-700 mx-auto" />
-                    <p className="text-sm text-zinc-600 font-heading">Send a message to trace execution</p>
-                    <p className="text-xs text-zinc-700">The pipeline will visualize each step</p>
+                    <p className="text-sm text-zinc-600 font-heading">Send a message to trace the memory pipeline</p>
+                    <p className="text-xs text-zinc-700">See how memories are retrieved, scored, and injected</p>
                 </div>
             </div>
         );

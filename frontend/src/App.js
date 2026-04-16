@@ -3,7 +3,7 @@ import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-ro
 import ChatView from '@/components/ChatView';
 import DeveloperDashboard from '@/components/DeveloperDashboard';
 import IntegrationDocs from '@/components/IntegrationDocs';
-import { MessageSquare, LayoutDashboard, BookOpen } from 'lucide-react';
+import { FlaskConical, LayoutDashboard, BookOpen } from 'lucide-react';
 
 function NavSidebar() {
     const navigate = useNavigate();
@@ -11,7 +11,7 @@ function NavSidebar() {
     const path = location.pathname;
 
     const navItems = [
-        { path: '/', icon: MessageSquare, label: 'Chat Playground', testId: 'nav-chat' },
+        { path: '/', icon: FlaskConical, label: 'Playground', testId: 'nav-playground' },
         { path: '/dashboard', icon: LayoutDashboard, label: 'Developer Dashboard', testId: 'nav-dashboard' },
         { path: '/docs', icon: BookOpen, label: 'Integration Docs', testId: 'nav-docs' },
     ];

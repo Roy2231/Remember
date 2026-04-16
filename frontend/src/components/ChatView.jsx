@@ -142,7 +142,7 @@ export default function ChatView() {
                 </Tabs>
                 <div className="px-3 py-2 border-t border-zinc-800 flex items-center gap-1.5">
                     <Brain size={11} className="text-zinc-700" />
-                    <span className="text-[9px] font-mono text-zinc-700">AI Memory System v1.0</span>
+                    <span className="text-[9px] font-mono text-zinc-700">Playground — test the memory layer</span>
                 </div>
             </div>
         </div>

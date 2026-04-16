@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Send, Loader2, Eye, Database, Plus, ChevronDown, X, MessageSquare } from 'lucide-react';
+import { Send, Loader2, Eye, Database, Plus, ChevronDown, X, FlaskConical } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
@@ -47,7 +47,7 @@ export default function ChatPanel({
                             data-testid="session-selector-trigger"
                         >
                             <div className="flex items-center gap-2 min-w-0">
-                                <MessageSquare size={13} className="text-zinc-500 shrink-0" />
+                                <FlaskConical size={13} className="text-zinc-500 shrink-0" />
                                 <span className="text-xs font-medium text-zinc-300 truncate">
                                     {currentSession?.name || 'No session'}
                                 </span>
@@ -90,7 +90,7 @@ export default function ChatPanel({
                                         data-testid={`session-item-${s.id}`}
                                     >
                                         <div className="flex items-center gap-2 min-w-0">
-                                            <MessageSquare size={11} className="shrink-0" />
+                                            <FlaskConical size={11} className="shrink-0" />
                                             <span className="text-xs truncate">{s.name}</span>
                                             <span className="text-[9px] font-mono text-zinc-600">{s.message_count || 0}msg</span>
                                         </div>
@@ -114,7 +114,7 @@ export default function ChatPanel({
                 <div className="p-3 space-y-3">
                     {messages.length === 0 && (
                         <div className="flex items-center justify-center h-40">
-                            <p className="text-xs text-zinc-600">Start a conversation to build memories</p>
+                            <p className="text-xs text-zinc-600">Try the memory layer — send a message to see it in action</p>
                         </div>
                     )}
                     {messages.map((msg) => (
