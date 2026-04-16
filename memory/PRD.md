@@ -1,20 +1,22 @@
-# MemoryLayer - PRD
+# Remember — AI Memory System PRD
 
 ## Architecture
 - Frontend: React + React Flow + Shadcn UI + Tailwind + Recharts
-- Backend: FastAPI with JWT auth, Google OAuth, V1 API, agents, evaluation
-- Database: MongoDB + Redis
+- Backend: FastAPI with JWT + Google OAuth, V1 API, agents, evaluation
+- Database: MongoDB + Redis (supervisor-managed)
 - AI: OpenAI GPT-4o-mini via Emergent LLM key
-
-## Pages: / (Welcome), /login, /signup, /forgot-password, /reset-password, /dashboard, /playground, /docs
+- Design: Pure black bg (#000), yellow-400 accents, IBM Plex Sans + JetBrains Mono
 
 ## Implemented
-- JWT + Google OAuth (Emergent-managed) authentication
-- Password reset flow (token-based)
-- Welcome landing page, Login/Signup with both auth methods
+- JWT + Google OAuth auth, password reset flow
+- Welcome landing page (public), Login/Signup with both auth methods
 - Dashboard (5 tabs): Users, API Keys, Connect DB, Evaluation, Agents
-- Agent-scoped memory isolation (memories tagged with agent_id via API key)
+- Agent categories: Sales, Customer Chatbot, Education, Research, General, Custom
+- Category-specific scoring weights (e.g., sales=high recency, research=high relevance)
+- Per-agent detail: memory count, user count, avg score, active memories, scoring weights
+- Agent-scoped memory isolation (agent_id tagging)
 - Playground: Chat + execution pipeline + memory inspector + score simulator
-- MCP server + CLI tool + REST API + hook endpoints
-- LoCoMo benchmark suite + benchmark history chart
-- Database connection configs (PostgreSQL, MySQL, MongoDB, Pinecone, Weaviate, ChromaDB)
+- Scoring fix: LLM relevance + final_score persisted to Redis after scoring
+- Score bars: Red/Yellow/Green color coding based on value
+- MCP server + CLI + REST API + hook endpoints
+- LoCoMo benchmark + history chart + database configs
