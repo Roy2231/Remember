@@ -1,4 +1,5 @@
 from fastapi import FastAPI, APIRouter, HTTPException, Request, Depends
+from fastapi.responses import JSONResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -12,6 +13,10 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from memory_system import MemorySystem
+from auth import (
+    hash_password, verify_password, create_access_token, create_refresh_token,
+    set_auth_cookies, get_current_user, seed_admin,
+)
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -37,9 +42,144 @@ class FeedbackRequest(BaseModel):
     score: float
 
 
+class AuthRegister(BaseModel):
+    email: str
+    password: str
+    name: str = ""
+
+
+class AuthLogin(BaseModel):
+    email: str
+    password: str
+
+
+class AgentCreate(BaseModel):
+    name: str
+    description: str = ""
+
+
+@app.on_event("startup")
+async def startup_event():
+    await seed_admin(db)
+
+
 @api_router.get("/")
 async def root():
     return {"message": "AI Memory System API"}
+
+
+# ── Auth Endpoints ─────────────────────────────────────────────────
+
+@api_router.post("/auth/register")
+async def register(request: AuthRegister):
+    email = request.email.lower().strip()
+    existing = await db.auth_users.find_one({"email": email})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    hashed = hash_password(request.password)
+    user_doc = {
+        "email": email, "password_hash": hashed,
+        "name": request.name or email.split("@")[0],
+        "role": "user",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    result = await db.auth_users.insert_one(user_doc)
+    user_id = str(result.inserted_id)
+    access = create_access_token(user_id, email)
+    refresh = create_refresh_token(user_id)
+    resp = JSONResponse(content={"id": user_id, "email": email, "name": user_doc["name"], "role": "user", "token": access})
+    set_auth_cookies(resp, access, refresh)
+    return resp
+
+
+@api_router.post("/auth/login")
+async def login(request: AuthLogin):
+    email = request.email.lower().strip()
+    user = await db.auth_users.find_one({"email": email})
+    if not user or not verify_password(request.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    user_id = str(user["_id"])
+    access = create_access_token(user_id, email)
+    refresh = create_refresh_token(user_id)
+    resp = JSONResponse(content={"id": user_id, "email": email, "name": user.get("name", ""), "role": user.get("role", "user"), "token": access})
+    set_auth_cookies(resp, access, refresh)
+    return resp
+
+
+@api_router.post("/auth/logout")
+async def logout():
+    resp = JSONResponse(content={"success": True})
+    resp.delete_cookie("access_token", path="/")
+    resp.delete_cookie("refresh_token", path="/")
+    return resp
+
+
+@api_router.get("/auth/me")
+async def auth_me(request: Request):
+    try:
+        user = await get_current_user(request, db)
+        return user
+    except HTTPException:
+        raise
+
+
+# ── Agent Endpoints ────────────────────────────────────────────────
+
+@api_router.post("/agents")
+async def create_agent(req: AgentCreate, request: Request):
+    user = await get_current_user(request, db)
+    raw_key = "ak_" + secrets.token_hex(20)
+    agent = {
+        "id": str(uuid.uuid4()),
+        "name": req.name,
+        "description": req.description,
+        "owner_id": user["id"],
+        "api_key": raw_key,
+        "memory_count": 0,
+        "user_count": 0,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.agents.insert_one(dict(agent))
+    # Also create an API key entry for this agent
+    await db.api_keys.insert_one({
+        "id": str(uuid.uuid4()), "key": raw_key, "name": f"Agent: {req.name}",
+        "active": True, "usage_count": 0, "agent_id": agent["id"],
+        "created_at": datetime.now(timezone.utc).isoformat(), "last_used": None,
+    })
+    return agent
+
+
+@api_router.get("/agents")
+async def list_agents(request: Request):
+    user = await get_current_user(request, db)
+    agents = await db.agents.find({"owner_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    # Enrich with live stats
+    for a in agents:
+        aid = a["id"]
+        # Count memories tagged with this agent's API key usage
+        key_doc = await db.api_keys.find_one({"agent_id": aid}, {"_id": 0})
+        usage = key_doc.get("usage_count", 0) if key_doc else 0
+        a["api_calls"] = usage
+    return agents
+
+
+@api_router.delete("/agents/{agent_id}")
+async def delete_agent(agent_id: str, request: Request):
+    user = await get_current_user(request, db)
+    result = await db.agents.delete_one({"id": agent_id, "owner_id": user["id"]})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    await db.api_keys.delete_many({"agent_id": agent_id})
+    return {"success": True}
+
+
+@api_router.get("/agents/{agent_id}")
+async def get_agent(agent_id: str, request: Request):
+    user = await get_current_user(request, db)
+    agent = await db.agents.find_one({"id": agent_id, "owner_id": user["id"]}, {"_id": 0})
+    if not agent:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return agent
 
 
 # ── Session endpoints ──────────────────────────────────────────────
@@ -115,6 +255,9 @@ async def chat(request: ChatRequest):
     t = datetime.now(timezone.utc)
     try:
         scored = await memory_system.score_relevance(request.message, retrieved)
+        # Persist scored relevance back to Redis
+        for mem in scored:
+            memory_system.redis_client.hset(f'memory:{mem["id"]}', 'relevance', str(round(mem.get('relevance', 0.5), 4)))
     except Exception as e:
         logger.error(f"Scoring error: {e}")
         scored = retrieved
@@ -881,7 +1024,11 @@ app.include_router(api_router)
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
+    allow_origins=[
+        "http://localhost:3000",
+        "https://846daeeb-5b4c-4759-8fca-eb312332ea15.preview.emergentagent.com",
+        "https://memory-tracer.preview.emergentagent.com",
+    ],
     allow_methods=["*"],
     allow_headers=["*"],
 )

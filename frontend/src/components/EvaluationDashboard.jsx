@@ -1,11 +1,12 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import axios from 'axios';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import {
     Activity, Clock, Zap, Target, Play, Loader2, CheckCircle2,
-    XCircle, BarChart3, Timer, Filter, Brain, Database, AlertTriangle
+    XCircle, BarChart3, Timer, Filter, Brain, Database, AlertTriangle, TrendingUp
 } from 'lucide-react';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
@@ -235,6 +236,38 @@ export default function EvaluationDashboard() {
                         </div>
                     )}
                 </div>
+
+                {/* Benchmark History Chart */}
+                {benchRuns.length > 1 && (
+                    <div>
+                        <div className="flex items-center gap-2 mb-3">
+                            <TrendingUp size={12} className="text-emerald-400" />
+                            <h3 className="text-[10px] tracking-[0.15em] uppercase font-semibold text-zinc-500">Benchmark History</h3>
+                        </div>
+                        <div className="bg-zinc-900/50 border border-zinc-800 rounded-md p-4" data-testid="benchmark-history-chart">
+                            <ResponsiveContainer width="100%" height={180}>
+                                <LineChart data={benchRuns.slice().reverse().map((r, i) => ({
+                                    run: `#${i + 1}`,
+                                    score: r.results?.length > 0 ? Math.round(r.results.reduce((s, t) => s + (t.overall_score || 0), 0) / r.results.length * 100) : 0,
+                                    passed: r.passed,
+                                    total: r.total_cases,
+                                    latency: Math.round(r.total_time_ms || 0),
+                                }))}>
+                                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(240 4% 16%)" />
+                                    <XAxis dataKey="run" tick={{ fontSize: 10, fill: '#71717a' }} stroke="hsl(240 4% 16%)" />
+                                    <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: '#71717a' }} stroke="hsl(240 4% 16%)" />
+                                    <Tooltip
+                                        contentStyle={{ background: 'hsl(240 5% 10%)', border: '1px solid hsl(240 4% 16%)', borderRadius: 6, fontSize: 11 }}
+                                        labelStyle={{ color: '#d4d4d8' }}
+                                        formatter={(v, name) => [name === 'score' ? `${v}%` : `${v}ms`, name === 'score' ? 'Score' : 'Latency']}
+                                    />
+                                    <Line type="monotone" dataKey="score" stroke="#34d399" strokeWidth={2} dot={{ r: 3, fill: '#34d399' }} />
+                                    <Line type="monotone" dataKey="latency" stroke="#60a5fa" strokeWidth={1} dot={{ r: 2, fill: '#60a5fa' }} yAxisId={0} hide />
+                                </LineChart>
+                            </ResponsiveContainer>
+                        </div>
+                    </div>
+                )}
 
                 {/* Benchmark Results */}
                 <div>

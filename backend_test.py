@@ -15,6 +15,9 @@ class AIMemorySystemTester:
         self.test_execution_id = None
         self.test_api_key = None
         self.test_api_key_id = None
+        self.auth_token = None
+        self.test_user_id = None
+        self.test_agent_id = None
 
     def run_test(self, name, method, endpoint, expected_status, data=None, params=None, headers=None):
         """Run a single API test"""
@@ -22,6 +25,10 @@ class AIMemorySystemTester:
         request_headers = {'Content-Type': 'application/json'}
         if headers:
             request_headers.update(headers)
+        
+        # Add auth token if available
+        if self.auth_token:
+            request_headers['Authorization'] = f'Bearer {self.auth_token}'
 
         self.tests_run += 1
         print(f"\n🔍 Testing {name}...")
@@ -417,7 +424,352 @@ class AIMemorySystemTester:
         
         return False
 
-    # ── NEW DASHBOARD TESTS ──────────────────────────────────────────
+    # ── NEW AUTH TESTS ──────────────────────────────────────────────
+
+    def test_auth_register(self):
+        """Test POST /api/auth/register creates account and returns token"""
+        test_email = f"test_{int(time.time())}@example.com"
+        test_password = "testpass123"
+        test_name = "Test User"
+        
+        success, response = self.run_test(
+            "Auth Register",
+            "POST",
+            "auth/register",
+            200,
+            data={
+                "email": test_email,
+                "password": test_password,
+                "name": test_name
+            }
+        )
+        
+        if success and isinstance(response, dict):
+            required_fields = ["id", "email", "name", "role", "token"]
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if not missing_fields:
+                print(f"   Created user: {response['email']} (ID: {response['id']})")
+                print(f"   Name: {response['name']}, Role: {response['role']}")
+                print(f"   Token received: {response['token'][:20]}...")
+                self.test_user_id = response['id']
+                return True
+            else:
+                print(f"   Missing register response fields: {missing_fields}")
+        
+        return False
+
+    def test_auth_login_admin(self):
+        """Test POST /api/auth/login returns token for valid admin credentials"""
+        success, response = self.run_test(
+            "Auth Login - Admin",
+            "POST",
+            "auth/login",
+            200,
+            data={
+                "email": "admin@example.com",
+                "password": "admin123"
+            }
+        )
+        
+        if success and isinstance(response, dict):
+            required_fields = ["id", "email", "name", "role", "token"]
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if not missing_fields:
+                print(f"   Logged in as: {response['email']} (Role: {response['role']})")
+                print(f"   Token received: {response['token'][:20]}...")
+                self.auth_token = response['token']
+                return True
+            else:
+                print(f"   Missing login response fields: {missing_fields}")
+        
+        return False
+
+    def test_auth_login_invalid(self):
+        """Test POST /api/auth/login returns 401 for invalid credentials"""
+        success, response = self.run_test(
+            "Auth Login - Invalid Credentials",
+            "POST",
+            "auth/login",
+            401,
+            data={
+                "email": "invalid@example.com",
+                "password": "wrongpassword"
+            }
+        )
+        
+        if success:
+            print("   ✅ Invalid credentials correctly rejected")
+            return True
+        
+        return False
+
+    def test_auth_me(self):
+        """Test GET /api/auth/me returns user when token provided via Bearer header"""
+        if not self.auth_token:
+            print("⚠️  Skipping auth/me test - no auth token available")
+            return True
+
+        success, response = self.run_test(
+            "Auth Me - Get Current User",
+            "GET",
+            "auth/me",
+            200
+        )
+        
+        if success and isinstance(response, dict):
+            required_fields = ["id", "email", "name", "role"]
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if not missing_fields:
+                print(f"   Current user: {response['email']} (Role: {response['role']})")
+                print(f"   Name: {response['name']}, ID: {response['id']}")
+                return True
+            else:
+                print(f"   Missing auth/me response fields: {missing_fields}")
+        
+        return False
+
+    def test_auth_me_no_token(self):
+        """Test GET /api/auth/me returns 401 when no token provided"""
+        # Temporarily remove auth token
+        temp_token = self.auth_token
+        self.auth_token = None
+        
+        success, response = self.run_test(
+            "Auth Me - No Token",
+            "GET",
+            "auth/me",
+            401
+        )
+        
+        # Restore auth token
+        self.auth_token = temp_token
+        
+        if success:
+            print("   ✅ No token correctly rejected")
+            return True
+        
+        return False
+
+    def test_auth_logout(self):
+        """Test POST /api/auth/logout"""
+        success, response = self.run_test(
+            "Auth Logout",
+            "POST",
+            "auth/logout",
+            200
+        )
+        
+        if success and isinstance(response, dict) and response.get("success"):
+            print("   ✅ Successfully logged out")
+            return True
+        
+        return False
+
+    # ── NEW AGENT TESTS ──────────────────────────────────────────────
+
+    def test_agents_create(self):
+        """Test POST /api/agents creates agent (requires auth)"""
+        if not self.auth_token:
+            print("⚠️  Skipping agent creation test - no auth token available")
+            return True
+
+        agent_name = f"Test Agent {int(time.time())}"
+        agent_desc = "Test agent for API testing"
+        
+        success, response = self.run_test(
+            "Create Agent",
+            "POST",
+            "agents",
+            200,
+            data={
+                "name": agent_name,
+                "description": agent_desc
+            }
+        )
+        
+        if success and isinstance(response, dict):
+            required_fields = ["id", "name", "description", "owner_id", "api_key", "memory_count", "user_count", "created_at"]
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if not missing_fields:
+                print(f"   Created agent: {response['name']} (ID: {response['id']})")
+                print(f"   Description: {response['description']}")
+                print(f"   API Key: {response['api_key'][:15]}...")
+                print(f"   Owner ID: {response['owner_id']}")
+                self.test_agent_id = response['id']
+                return True
+            else:
+                print(f"   Missing agent creation response fields: {missing_fields}")
+        
+        return False
+
+    def test_agents_create_no_auth(self):
+        """Test POST /api/agents requires authentication"""
+        # Temporarily remove auth token
+        temp_token = self.auth_token
+        self.auth_token = None
+        
+        success, response = self.run_test(
+            "Create Agent - No Auth",
+            "POST",
+            "agents",
+            401,
+            data={
+                "name": "Unauthorized Agent",
+                "description": "This should fail"
+            }
+        )
+        
+        # Restore auth token
+        self.auth_token = temp_token
+        
+        if success:
+            print("   ✅ Agent creation correctly requires authentication")
+            return True
+        
+        return False
+
+    def test_agents_list(self):
+        """Test GET /api/agents lists user's agents (requires auth)"""
+        if not self.auth_token:
+            print("⚠️  Skipping agent list test - no auth token available")
+            return True
+
+        success, response = self.run_test(
+            "List Agents",
+            "GET",
+            "agents",
+            200
+        )
+        
+        if success and isinstance(response, list):
+            print(f"   Found {len(response)} agents")
+            if len(response) > 0:
+                agent = response[0]
+                required_fields = ["id", "name", "description", "owner_id", "api_key", "api_calls", "created_at"]
+                missing_fields = [field for field in required_fields if field not in agent]
+                
+                if not missing_fields:
+                    print(f"   Sample agent: {agent['name']} (API calls: {agent['api_calls']})")
+                    return True
+                else:
+                    print(f"   Missing agent list fields: {missing_fields}")
+            else:
+                print("   No agents found (this may be expected)")
+                return True
+        
+        return False
+
+    def test_agents_list_no_auth(self):
+        """Test GET /api/agents requires authentication"""
+        # Temporarily remove auth token
+        temp_token = self.auth_token
+        self.auth_token = None
+        
+        success, response = self.run_test(
+            "List Agents - No Auth",
+            "GET",
+            "agents",
+            401
+        )
+        
+        # Restore auth token
+        self.auth_token = temp_token
+        
+        if success:
+            print("   ✅ Agent listing correctly requires authentication")
+            return True
+        
+        return False
+
+    def test_agents_get_single(self):
+        """Test GET /api/agents/{id} gets single agent"""
+        if not self.auth_token or not self.test_agent_id:
+            print("⚠️  Skipping single agent test - no auth token or agent ID available")
+            return True
+
+        success, response = self.run_test(
+            "Get Single Agent",
+            "GET",
+            f"agents/{self.test_agent_id}",
+            200
+        )
+        
+        if success and isinstance(response, dict):
+            required_fields = ["id", "name", "description", "owner_id", "api_key", "created_at"]
+            missing_fields = [field for field in required_fields if field not in response]
+            
+            if not missing_fields:
+                print(f"   Retrieved agent: {response['name']} (ID: {response['id']})")
+                return True
+            else:
+                print(f"   Missing single agent response fields: {missing_fields}")
+        
+        return False
+
+    def test_agents_delete(self):
+        """Test DELETE /api/agents/{id} deletes agent (requires auth)"""
+        if not self.auth_token or not self.test_agent_id:
+            print("⚠️  Skipping agent deletion test - no auth token or agent ID available")
+            return True
+
+        success, response = self.run_test(
+            "Delete Agent",
+            "DELETE",
+            f"agents/{self.test_agent_id}",
+            200
+        )
+        
+        if success and isinstance(response, dict) and response.get("success"):
+            print(f"   ✅ Successfully deleted agent {self.test_agent_id}")
+            
+            # Verify agent was deleted by trying to get it
+            success_verify, response_verify = self.run_test(
+                "Verify Agent Deleted",
+                "GET",
+                f"agents/{self.test_agent_id}",
+                404
+            )
+            
+            if success_verify:
+                print("   ✅ Agent deletion verified - agent not found")
+                return True
+            else:
+                print("   ❌ Agent still exists after deletion")
+                return False
+        
+        return False
+
+    def test_agents_delete_no_auth(self):
+        """Test DELETE /api/agents/{id} requires authentication"""
+        if not self.test_agent_id:
+            print("⚠️  Skipping agent delete auth test - no agent ID available")
+            return True
+
+        # Temporarily remove auth token
+        temp_token = self.auth_token
+        self.auth_token = None
+        
+        success, response = self.run_test(
+            "Delete Agent - No Auth",
+            "DELETE",
+            f"agents/{self.test_agent_id}",
+            401
+        )
+        
+        # Restore auth token
+        self.auth_token = temp_token
+        
+        if success:
+            print("   ✅ Agent deletion correctly requires authentication")
+            return True
+        
+        return False
+
+    # ── EXISTING TESTS ──────────────────────────────────────────────
 
     def test_dashboard_stats(self):
         """Test GET /api/dashboard/stats"""
@@ -1032,6 +1384,22 @@ def main():
     
     # Run all tests
     tests = [
+        # Auth tests (run first to get token)
+        tester.test_auth_register,
+        tester.test_auth_login_admin,
+        tester.test_auth_login_invalid,
+        tester.test_auth_me,
+        tester.test_auth_me_no_token,
+        # Agent tests (require auth)
+        tester.test_agents_create_no_auth,
+        tester.test_agents_create,
+        tester.test_agents_list_no_auth,
+        tester.test_agents_list,
+        tester.test_agents_get_single,
+        tester.test_agents_delete_no_auth,
+        tester.test_agents_delete,
+        tester.test_auth_logout,
+        # Core functionality tests
         tester.test_health_check,
         tester.test_session_management,
         tester.test_chat_functionality,

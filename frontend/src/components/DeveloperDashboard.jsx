@@ -7,10 +7,11 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import {
     Users, Database, Activity, Key, Search, Copy, Plus, Trash2, Eye,
     ChevronRight, MessageSquare, Clock, ThumbsUp, ThumbsDown, Check, Shield,
-    HardDrive, BarChart3
+    HardDrive, BarChart3, Bot
 } from 'lucide-react';
 import ConnectDatabase from '@/components/ConnectDatabase';
 import EvaluationDashboard from '@/components/EvaluationDashboard';
+import AgentsManager from '@/components/AgentsManager';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -319,6 +320,10 @@ export default function DeveloperDashboard() {
                                 data-testid="dashboard-tab-evaluation">
                                 <BarChart3 size={12} className="mr-1.5" />Evaluation
                             </TabsTrigger>
+                            <TabsTrigger value="agents" className="rounded-none text-xs data-[state=active]:bg-transparent data-[state=active]:text-zinc-200 data-[state=active]:shadow-none text-zinc-500 hover:text-zinc-400 border-b-2 border-transparent data-[state=active]:border-cyan-500 px-4"
+                                data-testid="dashboard-tab-agents">
+                                <Bot size={12} className="mr-1.5" />Agents
+                            </TabsTrigger>
                         </TabsList>
                     </div>
 
@@ -429,6 +434,10 @@ export default function DeveloperDashboard() {
 
                     <TabsContent value="evaluation" className="flex-1 mt-0 overflow-hidden">
                         <EvaluationDashboard />
+                    </TabsContent>
+
+                    <TabsContent value="agents" className="flex-1 mt-0 overflow-hidden">
+                        <AgentsManager />
                     </TabsContent>
                 </Tabs>
             </div>

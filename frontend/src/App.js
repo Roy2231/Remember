@@ -1,19 +1,30 @@
 import '@/App.css';
-import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, useNavigate, useLocation, Navigate } from 'react-router-dom';
+import { AuthProvider, useAuth } from '@/components/AuthContext';
+import WelcomePage from '@/components/WelcomePage';
+import { LoginPage, SignupPage } from '@/components/AuthPages';
 import ChatView from '@/components/ChatView';
 import DeveloperDashboard from '@/components/DeveloperDashboard';
 import IntegrationDocs from '@/components/IntegrationDocs';
-import { FlaskConical, LayoutDashboard, BookOpen } from 'lucide-react';
+import { FlaskConical, LayoutDashboard, BookOpen, LogOut, Loader2 } from 'lucide-react';
+
+function ProtectedRoute({ children }) {
+    const { user, loading } = useAuth();
+    if (loading) return <div className="h-screen w-full bg-zinc-950 flex items-center justify-center"><Loader2 size={20} className="animate-spin text-zinc-600" /></div>;
+    if (!user) return <Navigate to="/login" replace />;
+    return children;
+}
 
 function NavSidebar() {
     const navigate = useNavigate();
     const location = useLocation();
+    const { logout } = useAuth();
     const path = location.pathname;
 
     const navItems = [
-        { path: '/', icon: FlaskConical, label: 'Playground', testId: 'nav-playground' },
-        { path: '/dashboard', icon: LayoutDashboard, label: 'Developer Dashboard', testId: 'nav-dashboard' },
-        { path: '/docs', icon: BookOpen, label: 'Integration Docs', testId: 'nav-docs' },
+        { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard', testId: 'nav-dashboard' },
+        { path: '/playground', icon: FlaskConical, label: 'Playground', testId: 'nav-playground' },
+        { path: '/docs', icon: BookOpen, label: 'Docs', testId: 'nav-docs' },
     ];
 
     return (
@@ -23,9 +34,7 @@ function NavSidebar() {
                     key={item.path}
                     onClick={() => navigate(item.path)}
                     className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
-                        path === item.path
-                            ? 'bg-zinc-800 text-zinc-200'
-                            : 'text-zinc-600 hover:text-zinc-400 hover:bg-zinc-900'
+                        path === item.path ? 'bg-zinc-800 text-zinc-200' : 'text-zinc-600 hover:text-zinc-400 hover:bg-zinc-900'
                     }`}
                     data-testid={item.testId}
                     title={item.label}
@@ -33,27 +42,50 @@ function NavSidebar() {
                     <item.icon size={16} />
                 </button>
             ))}
+            <div className="flex-1" />
+            <button
+                onClick={async () => { await logout(); navigate('/'); }}
+                className="w-8 h-8 rounded-md flex items-center justify-center text-zinc-700 hover:text-red-400 hover:bg-zinc-900 transition-colors"
+                data-testid="nav-logout"
+                title="Sign out"
+            >
+                <LogOut size={14} />
+            </button>
         </div>
     );
 }
 
-function AppLayout() {
+function ProtectedApp({ page }) {
+    const content = {
+        dashboard: <DeveloperDashboard />,
+        playground: <ChatView />,
+        docs: <IntegrationDocs />,
+    };
+
     return (
-        <div className="h-screen w-full flex overflow-hidden bg-zinc-950 text-zinc-50" data-testid="app-root">
-            <NavSidebar />
-            <Routes>
-                <Route path="/" element={<ChatView />} />
-                <Route path="/dashboard" element={<DeveloperDashboard />} />
-                <Route path="/docs" element={<IntegrationDocs />} />
-            </Routes>
-        </div>
+        <ProtectedRoute>
+            <div className="h-screen w-full flex overflow-hidden bg-zinc-950 text-zinc-50" data-testid="app-root">
+                <NavSidebar />
+                {content[page] || <DeveloperDashboard />}
+            </div>
+        </ProtectedRoute>
     );
 }
 
 function App() {
     return (
         <BrowserRouter>
-            <AppLayout />
+            <AuthProvider>
+                <Routes>
+                    <Route path="/" element={<WelcomePage />} />
+                    <Route path="/login" element={<LoginPage />} />
+                    <Route path="/signup" element={<SignupPage />} />
+                    <Route path="/dashboard" element={<ProtectedApp page="dashboard" />} />
+                    <Route path="/playground" element={<ProtectedApp page="playground" />} />
+                    <Route path="/docs" element={<ProtectedApp page="docs" />} />
+                    <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+            </AuthProvider>
         </BrowserRouter>
     );
 }

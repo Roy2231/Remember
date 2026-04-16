@@ -1,0 +1,76 @@
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import axios from 'axios';
+
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
+const API = `${BACKEND_URL}/api`;
+
+const AuthContext = createContext(null);
+
+// Add Bearer token to all requests from localStorage
+axios.interceptors.request.use((config) => {
+    const token = localStorage.getItem('access_token');
+    if (token) {
+        config.headers['Authorization'] = `Bearer ${token}`;
+    }
+    return config;
+});
+
+export function AuthProvider({ children }) {
+    const [user, setUser] = useState(null);
+    const [loading, setLoading] = useState(true);
+
+    const checkAuth = useCallback(async () => {
+        const token = localStorage.getItem('access_token');
+        if (!token) { setUser(false); setLoading(false); return; }
+        try {
+            const res = await axios.get(`${API}/auth/me`);
+            setUser(res.data);
+        } catch {
+            localStorage.removeItem('access_token');
+            setUser(false);
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    useEffect(() => { checkAuth(); }, [checkAuth]);
+
+    const login = async (email, password) => {
+        const res = await axios.post(`${API}/auth/login`, { email, password });
+        if (res.data?.token) localStorage.setItem('access_token', res.data.token);
+        const userData = { id: res.data.id, email: res.data.email, name: res.data.name, role: res.data.role };
+        setUser(userData);
+        return userData;
+    };
+
+    const register = async (email, password, name) => {
+        const res = await axios.post(`${API}/auth/register`, { email, password, name });
+        if (res.data?.token) localStorage.setItem('access_token', res.data.token);
+        const userData = { id: res.data.id, email: res.data.email, name: res.data.name, role: res.data.role };
+        setUser(userData);
+        return userData;
+    };
+
+    const logout = async () => {
+        localStorage.removeItem('access_token');
+        setUser(false);
+    };
+
+    return (
+        <AuthContext.Provider value={{ user, loading, login, register, logout, checkAuth }}>
+            {children}
+        </AuthContext.Provider>
+    );
+}
+
+export function useAuth() {
+    return useContext(AuthContext);
+}
+
+export function formatApiError(detail) {
+    if (detail == null) return 'Something went wrong.';
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail)) return detail.map(e => e?.msg || JSON.stringify(e)).join(' ');
+    if (detail?.msg) return detail.msg;
+    return String(detail);
+}
