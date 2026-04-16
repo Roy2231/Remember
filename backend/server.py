@@ -40,6 +40,37 @@ async def root():
     return {"message": "AI Memory System API"}
 
 
+# ── Session endpoints ──────────────────────────────────────────────
+
+@api_router.get("/sessions")
+async def get_sessions():
+    sessions = await db.sessions.find({}, {"_id": 0}).sort("last_activity", -1).to_list(100)
+    return sessions
+
+
+@api_router.post("/sessions")
+async def create_session():
+    count = await db.sessions.count_documents({})
+    session_id = f"sess-{uuid.uuid4().hex[:8]}"
+    session = {
+        "id": session_id,
+        "name": f"Session {count + 1}",
+        "message_count": 0,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "last_activity": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.sessions.insert_one(dict(session))
+    return session
+
+
+@api_router.delete("/sessions/{session_id}")
+async def delete_session(session_id: str):
+    await db.sessions.delete_one({"id": session_id})
+    await db.chat_messages.delete_many({"session_id": session_id})
+    await db.executions.delete_many({"session_id": session_id})
+    return {"success": True}
+
+
 @api_router.post("/chat")
 async def chat(request: ChatRequest):
     execution_id = str(uuid.uuid4())
@@ -212,6 +243,23 @@ async def chat(request: ChatRequest):
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
     await db.chat_messages.insert_one(dict(chat_msg))
+
+    # Auto-create or update session
+    existing_session = await db.sessions.find_one({"id": request.session_id}, {"_id": 0})
+    if not existing_session:
+        count = await db.sessions.count_documents({})
+        await db.sessions.insert_one({
+            "id": request.session_id,
+            "name": f"Session {count + 1}",
+            "message_count": 1,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "last_activity": datetime.now(timezone.utc).isoformat(),
+        })
+    else:
+        await db.sessions.update_one(
+            {"id": request.session_id},
+            {"$inc": {"message_count": 1}, "$set": {"last_activity": datetime.now(timezone.utc).isoformat()}},
+        )
 
     return {
         "id": msg_id,

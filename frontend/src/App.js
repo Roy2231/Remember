@@ -11,17 +11,88 @@ import { Database, Sliders, Brain } from 'lucide-react';
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 
-function generateSessionId() {
-    return 'sess-' + Math.random().toString(36).substring(2, 10);
-}
-
 function App() {
-    const [sessionId] = useState(() => generateSessionId());
+    const [sessions, setSessions] = useState([]);
+    const [sessionId, setSessionId] = useState(null);
     const [messages, setMessages] = useState([]);
     const [memories, setMemories] = useState([]);
     const [execution, setExecution] = useState(null);
     const [loading, setLoading] = useState(false);
 
+    // ── Sessions ──────────────────────────────────────────
+    const fetchSessions = useCallback(async () => {
+        try {
+            const res = await axios.get(`${API}/sessions`);
+            setSessions(res.data);
+        } catch (e) {
+            console.error('Failed to fetch sessions:', e);
+        }
+    }, []);
+
+    const createSession = useCallback(async () => {
+        try {
+            const res = await axios.post(`${API}/sessions`);
+            setSessions(prev => [res.data, ...prev]);
+            setSessionId(res.data.id);
+            setMessages([]);
+            setExecution(null);
+            return res.data.id;
+        } catch (e) {
+            console.error('Failed to create session:', e);
+            return null;
+        }
+    }, []);
+
+    const deleteSession = useCallback(async (sid) => {
+        try {
+            await axios.delete(`${API}/sessions/${sid}`);
+            setSessions(prev => prev.filter(s => s.id !== sid));
+            if (sessionId === sid) {
+                setSessionId(null);
+                setMessages([]);
+                setExecution(null);
+            }
+        } catch (e) {
+            console.error('Failed to delete session:', e);
+        }
+    }, [sessionId]);
+
+    const switchSession = useCallback(async (sid) => {
+        setSessionId(sid);
+        setExecution(null);
+        try {
+            const res = await axios.get(`${API}/chat/history`, { params: { session_id: sid } });
+            setMessages(res.data);
+        } catch (e) {
+            console.error('Failed to fetch history:', e);
+            setMessages([]);
+        }
+    }, []);
+
+    // Boot: fetch sessions, auto-select or create first
+    useEffect(() => {
+        (async () => {
+            try {
+                const res = await axios.get(`${API}/sessions`);
+                const list = res.data;
+                setSessions(list);
+                if (list.length > 0) {
+                    const first = list[0];
+                    setSessionId(first.id);
+                    const hRes = await axios.get(`${API}/chat/history`, { params: { session_id: first.id } });
+                    setMessages(hRes.data);
+                } else {
+                    const cRes = await axios.post(`${API}/sessions`);
+                    setSessions([cRes.data]);
+                    setSessionId(cRes.data.id);
+                }
+            } catch (e) {
+                console.error('Boot error:', e);
+            }
+        })();
+    }, []);
+
+    // ── Memories ──────────────────────────────────────────
     const fetchMemories = useCallback(async () => {
         try {
             const res = await axios.get(`${API}/memories`);
@@ -31,62 +102,48 @@ function App() {
         }
     }, []);
 
-    const fetchHistory = useCallback(async () => {
-        try {
-            const res = await axios.get(`${API}/chat/history`, { params: { session_id: sessionId } });
-            setMessages(res.data);
-        } catch (e) {
-            console.error('Failed to fetch history:', e);
-        }
-    }, [sessionId]);
+    useEffect(() => { fetchMemories(); }, [fetchMemories]);
 
-    useEffect(() => {
-        fetchMemories();
-        fetchHistory();
-    }, [fetchMemories, fetchHistory]);
-
+    // ── Chat ──────────────────────────────────────────────
     const handleSendMessage = useCallback(async (text) => {
+        let activeSessionId = sessionId;
+        if (!activeSessionId) {
+            activeSessionId = await createSession();
+            if (!activeSessionId) return;
+        }
+
         const tempId = 'temp-' + Date.now();
-        // Optimistic: show user message immediately
         setMessages(prev => [...prev, {
-            id: tempId,
-            message: text,
-            response: null,
-            execution_id: null,
-            used_memories: [],
-            discarded_memories: [],
-            pending: true,
+            id: tempId, message: text, response: null, execution_id: null,
+            used_memories: [], discarded_memories: [], pending: true,
         }]);
         setLoading(true);
+
         try {
             const res = await axios.post(`${API}/chat`, {
                 message: text,
-                session_id: sessionId,
+                session_id: activeSessionId,
             }, { timeout: 60000 });
-            // Replace temp message with real response
             setMessages(prev => prev.map(m => m.id === tempId ? res.data : m));
 
-            // Fetch execution trace
             if (res.data.execution_id) {
                 const execRes = await axios.get(`${API}/execution/${res.data.execution_id}`);
                 setExecution(execRes.data);
             }
 
-            // Refresh memories
             fetchMemories();
+            fetchSessions();
         } catch (e) {
             console.error('Chat error:', e);
-            // Update temp message with error
             setMessages(prev => prev.map(m => m.id === tempId ? {
-                ...m,
-                response: 'Failed to get response. Please try again.',
-                pending: false,
+                ...m, response: 'Failed to get response. Please try again.', pending: false,
             } : m));
         } finally {
             setLoading(false);
         }
-    }, [sessionId, fetchMemories]);
+    }, [sessionId, createSession, fetchMemories, fetchSessions]);
 
+    // ── Execution ─────────────────────────────────────────
     const handleViewExecution = useCallback(async (executionId) => {
         try {
             const res = await axios.get(`${API}/execution/${executionId}`);
@@ -96,6 +153,7 @@ function App() {
         }
     }, []);
 
+    // ── Memory actions ────────────────────────────────────
     const handleDeleteMemory = useCallback(async (memoryId) => {
         try {
             await axios.delete(`${API}/memories/${memoryId}`);
@@ -114,6 +172,19 @@ function App() {
         }
     }, [fetchMemories]);
 
+    const handleFeedback = useCallback(async (memoryId, direction) => {
+        const mem = memories.find(m => m.id === memoryId);
+        if (!mem) return;
+        const delta = direction === 'up' ? 0.15 : -0.15;
+        const newScore = Math.min(Math.max(mem.feedback + delta, 0), 1);
+        try {
+            await axios.post(`${API}/memories/${memoryId}/feedback`, { score: newScore });
+            fetchMemories();
+        } catch (e) {
+            console.error('Failed to submit feedback:', e);
+        }
+    }, [memories, fetchMemories]);
+
     return (
         <div className="h-screen w-full flex overflow-hidden bg-zinc-950 text-zinc-50" data-testid="app-root">
             {/* Left Panel — Chat */}
@@ -124,6 +195,10 @@ function App() {
                     onViewExecution={handleViewExecution}
                     loading={loading}
                     sessionId={sessionId}
+                    sessions={sessions}
+                    onSwitchSession={switchSession}
+                    onNewSession={createSession}
+                    onDeleteSession={deleteSession}
                 />
             </div>
 
@@ -160,6 +235,7 @@ function App() {
                             memories={memories}
                             onDelete={handleDeleteMemory}
                             onToggle={handleToggleMemory}
+                            onFeedback={handleFeedback}
                             onRefresh={fetchMemories}
                         />
                     </TabsContent>

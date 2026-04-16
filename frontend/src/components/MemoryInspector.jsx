@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Search, Trash2, Database } from 'lucide-react';
+import { Search, Trash2, Database, ThumbsUp, ThumbsDown } from 'lucide-react';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
@@ -19,7 +19,7 @@ function ScoreBar({ value, color, label }) {
     );
 }
 
-export default function MemoryInspector({ memories, onDelete, onToggle, onRefresh }) {
+export default function MemoryInspector({ memories, onDelete, onToggle, onFeedback, onRefresh }) {
     const [searchQuery, setSearchQuery] = useState('');
 
     const filtered = memories.filter(m =>
@@ -70,7 +70,7 @@ export default function MemoryInspector({ memories, onDelete, onToggle, onRefres
                         >
                             <div className="flex items-start justify-between gap-2 mb-2">
                                 <p className="text-xs text-zinc-300 leading-relaxed flex-1">{mem.text}</p>
-                                <div className="flex items-center gap-1.5 shrink-0">
+                                <div className="flex items-center gap-1 shrink-0">
                                     <Switch
                                         checked={mem.active}
                                         onCheckedChange={() => onToggle(mem.id)}
@@ -95,12 +95,42 @@ export default function MemoryInspector({ memories, onDelete, onToggle, onRefres
                             </div>
 
                             <div className="flex items-center justify-between mt-2">
-                                <Badge variant="outline" className={`text-[9px] px-1.5 py-0 font-mono ${mem.final_score >= 0.42 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400' : 'border-zinc-600 text-zinc-500'}`}>
-                                    score: {mem.final_score.toFixed(3)}
-                                </Badge>
-                                <span className="text-[9px] font-mono text-zinc-600">
-                                    used {mem.usage_count}x
-                                </span>
+                                <div className="flex items-center gap-2">
+                                    <Badge variant="outline" className={`text-[9px] px-1.5 py-0 font-mono ${mem.final_score >= 0.42 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400' : 'border-zinc-600 text-zinc-500'}`}>
+                                        score: {mem.final_score.toFixed(3)}
+                                    </Badge>
+                                    <span className="text-[9px] font-mono text-zinc-600">
+                                        used {mem.usage_count}x
+                                    </span>
+                                </div>
+
+                                {/* Feedback buttons */}
+                                <div className="flex items-center gap-0.5">
+                                    <button
+                                        onClick={() => onFeedback(mem.id, 'up')}
+                                        className={`p-1 rounded transition-colors ${
+                                            mem.feedback >= 0.65
+                                                ? 'text-emerald-400 bg-emerald-500/10'
+                                                : 'text-zinc-600 hover:text-emerald-400 hover:bg-emerald-500/10'
+                                        }`}
+                                        data-testid={`memory-thumbs-up-${mem.id}`}
+                                        title="Increase feedback score"
+                                    >
+                                        <ThumbsUp size={11} />
+                                    </button>
+                                    <button
+                                        onClick={() => onFeedback(mem.id, 'down')}
+                                        className={`p-1 rounded transition-colors ${
+                                            mem.feedback <= 0.35
+                                                ? 'text-red-400 bg-red-500/10'
+                                                : 'text-zinc-600 hover:text-red-400 hover:bg-red-500/10'
+                                        }`}
+                                        data-testid={`memory-thumbs-down-${mem.id}`}
+                                        title="Decrease feedback score"
+                                    >
+                                        <ThumbsDown size={11} />
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     ))}
