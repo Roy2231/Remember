@@ -75,10 +75,18 @@ export function useAuth() {
     return useContext(AuthContext);
 }
 
-export function formatApiError(detail) {
-    if (detail == null) return 'Something went wrong.';
-    if (typeof detail === 'string') return detail;
-    if (Array.isArray(detail)) return detail.map(e => e?.msg || JSON.stringify(e)).join(' ');
-    if (detail?.msg) return detail.msg;
-    return String(detail);
+export function formatApiError(err) {
+    if (err == null) return 'Something went wrong.';
+    // Handle axios error response
+    if (err?.response?.data?.detail) {
+        const detail = err.response.data.detail;
+        if (typeof detail === 'string') return detail;
+        if (Array.isArray(detail)) return detail.map(e => e?.msg || JSON.stringify(e)).join(' ');
+        return String(detail);
+    }
+    // Handle string detail passed directly
+    if (typeof err === 'string') return err;
+    // Handle network errors
+    if (err?.message) return err.message;
+    return 'Something went wrong.';
 }

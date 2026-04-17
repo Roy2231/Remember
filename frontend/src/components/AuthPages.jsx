@@ -47,7 +47,7 @@ export function LoginPage() {
             await login(email, password);
             navigate('/dashboard');
         } catch (err) {
-            setError(formatApiError(err.response?.data?.detail) || err.message);
+            setError(formatApiError(err));
         } finally { setLoading(false); }
     };
 
@@ -111,7 +111,7 @@ export function SignupPage() {
             await register(email, password, name);
             navigate('/dashboard');
         } catch (err) {
-            setError(formatApiError(err.response?.data?.detail) || err.message);
+            setError(formatApiError(err));
         } finally { setLoading(false); }
     };
 
@@ -177,7 +177,7 @@ export function ForgotPasswordPage() {
             setSent(true);
             if (res.data?.reset_token) setResetToken(res.data.reset_token);
         } catch (err) {
-            setError(formatApiError(err.response?.data?.detail));
+            setError(formatApiError(err));
         } finally { setLoading(false); }
     };
 
@@ -251,7 +251,7 @@ export function ResetPasswordPage() {
             await axios.post(`${BACKEND_URL}/api/auth/reset-password`, { token, new_password: password });
             setSuccess(true);
         } catch (err) {
-            setError(formatApiError(err.response?.data?.detail));
+            setError(formatApiError(err));
         } finally { setLoading(false); }
     };
 

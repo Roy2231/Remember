@@ -1164,12 +1164,7 @@ app.include_router(api_router)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=[
-        "http://localhost:3000",
-        "https://846daeeb-5b4c-4759-8fca-eb312332ea15.preview.emergentagent.com",
-        "https://memory-tracer.preview.emergentagent.com",
-    ],
+    allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
