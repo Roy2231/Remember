@@ -1,5 +1,7 @@
 import os
 import json
+import time
+import socket
 import uuid
 import math
 import redis
@@ -9,18 +11,62 @@ from emergentintegrations.llm.chat import LlmChat, UserMessage
 
 logger = logging.getLogger(__name__)
 
+AVAILABLE_MODELS = {
+    "gpt-4o-mini": {"provider": "openai", "model": "gpt-4o-mini", "label": "GPT-4o Mini"},
+    "gpt-4o": {"provider": "openai", "model": "gpt-4o", "label": "GPT-4o"},
+    "gpt-5.2": {"provider": "openai", "model": "gpt-5.2", "label": "GPT-5.2"},
+    "claude-sonnet-4.5": {"provider": "anthropic", "model": "claude-sonnet-4-5-20250929", "label": "Claude Sonnet 4.5"},
+    "claude-sonnet-4": {"provider": "anthropic", "model": "claude-4-sonnet-20250514", "label": "Claude Sonnet 4"},
+    "gemini-3-flash": {"provider": "gemini", "model": "gemini-3-flash-preview", "label": "Gemini 3 Flash"},
+}
+
+DEFAULT_MODEL = "gpt-4o-mini"
+
 
 class MemorySystem:
     def __init__(self):
-        self.redis_client = redis.Redis(host='localhost', port=6379, decode_responses=True, socket_connect_timeout=2, socket_timeout=2, retry_on_timeout=True)
+        self.redis_client = redis.Redis(host='localhost', port=6379, decode_responses=True, socket_connect_timeout=0.3, socket_timeout=0.3, retry_on_timeout=False)
         self.api_key = os.environ.get('EMERGENT_LLM_KEY')
+        # Cache redis health for short intervals to avoid per-call latency when redis is down
+        self._redis_health_cache = {"ok": None, "checked_at": 0.0}
+        self._redis_health_ttl = 15.0  # seconds
+
+    def _make_chat(self, session_prefix, system_message, model=None):
+        """Create LlmChat with the specified model or default."""
+        model_key = model or DEFAULT_MODEL
+        model_cfg = AVAILABLE_MODELS.get(model_key, AVAILABLE_MODELS[DEFAULT_MODEL])
+        chat = LlmChat(
+            api_key=self.api_key,
+            session_id=f"{session_prefix}-{uuid.uuid4()}",
+            system_message=system_message
+        ).with_model(model_cfg["provider"], model_cfg["model"])
+        return chat
 
     def _redis_ok(self):
+        now = time.monotonic()
+        cache = self._redis_health_cache
+        # Use cached result if still fresh
+        if cache["ok"] is not None and (now - cache["checked_at"]) < self._redis_health_ttl:
+            return cache["ok"]
+        # Use raw socket with strict timeout — redis-py's socket_connect_timeout
+        # is unreliable in containerized envs when the kernel returns EADDRNOTAVAIL.
+        ok = False
         try:
-            self.redis_client.ping()
-            return True
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(0.2)
+            result = s.connect_ex(('127.0.0.1', 6379))
+            s.close()
+            ok = (result == 0)
         except Exception:
-            return False
+            ok = False
+        cache["ok"] = ok
+        cache["checked_at"] = now
+        # If redis is down, extend TTL so we don't keep retrying
+        self._redis_health_ttl = 15.0 if ok else 30.0
+        return ok
+
+    def _invalidate_redis_health(self):
+        self._redis_health_cache = {"ok": None, "checked_at": 0.0}
 
     async def retrieve_memories(self, query, limit=10):
         """Simulate Pinecone retrieval using keyword overlap similarity"""
@@ -56,7 +102,7 @@ class MemorySystem:
         memories.sort(key=lambda m: m['similarity'], reverse=True)
         return memories[:limit]
 
-    async def score_relevance(self, query, memories):
+    async def score_relevance(self, query, memories, model=None):
         """Use LLM to score relevance of each memory to the query"""
         if not memories:
             return []
@@ -64,11 +110,9 @@ class MemorySystem:
         scored = []
         for mem in memories:
             try:
-                scorer = LlmChat(
-                    api_key=self.api_key,
-                    session_id=f"scorer-{uuid.uuid4()}",
-                    system_message="You are a relevance scorer. Given a user query and a memory, rate the relevance from 0.0 to 1.0. Respond with ONLY a valid JSON object like: {\"score\": 0.75, \"reason\": \"brief reason\"}"
-                ).with_model("openai", "gpt-4o-mini")
+                scorer = self._make_chat("scorer",
+                    "You are a relevance scorer. Given a user query and a memory, rate the relevance from 0.0 to 1.0. Respond with ONLY a valid JSON object like: {\"score\": 0.75, \"reason\": \"brief reason\"}",
+                    model=model)
 
                 resp = await scorer.send_message(
                     UserMessage(text=f"Query: \"{query}\"\nMemory: \"{mem['text']}\"\n\nRate relevance:")
@@ -106,7 +150,7 @@ class MemorySystem:
                 filtered_out.append(mem)
         return passed, filtered_out
 
-    async def generate_response(self, query, memories, chat_history=None):
+    async def generate_response(self, query, memories, chat_history=None, model=None):
         context = ""
         if memories:
             context = "Relevant memories about this user:\n"
@@ -119,25 +163,19 @@ class MemorySystem:
 
 Use these memories naturally in your response when relevant. Don't explicitly mention 'memories' unless asked. Keep responses concise and helpful."""
 
-        chat = LlmChat(
-            api_key=self.api_key,
-            session_id=f"chat-{uuid.uuid4()}",
-            system_message=system_msg
-        ).with_model("openai", "gpt-4o-mini")
+        chat = self._make_chat("chat", system_msg, model=model)
 
         response = await chat.send_message(UserMessage(text=query))
         return response
 
-    async def extract_memories(self, query, response):
+    async def extract_memories(self, query, response, model=None):
         try:
-            extractor = LlmChat(
-                api_key=self.api_key,
-                session_id=f"extractor-{uuid.uuid4()}",
-                system_message="Extract key facts, preferences, or important information from this conversation that should be remembered. Return ONLY a JSON array of strings. Each string is a distinct memory. If nothing worth remembering, return []."
-            ).with_model("openai", "gpt-4o-mini")
+            extractor = self._make_chat("extractor",
+                "You are an expert memory extraction system. Analyze conversations and extract key facts, preferences, goals, relationships, and important context that should be remembered for future interactions. Return ONLY a JSON array of strings. Each string is a distinct, specific memory. If nothing worth remembering, return []. Be thorough — capture nuanced preferences and implicit information.",
+                model=model or "claude-sonnet-4.5")
 
             resp = await extractor.send_message(
-                UserMessage(text=f"User: {query}\nAssistant: {response}\n\nExtract memories as JSON array:")
+                UserMessage(text=f"User: {query}\nAssistant: {response}\n\nExtract all memorable facts as JSON array:")
             )
             cleaned = resp.strip()
             if cleaned.startswith("```"):

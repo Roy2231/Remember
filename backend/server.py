@@ -57,6 +57,7 @@ class AgentCreate(BaseModel):
     name: str
     description: str = ""
     category: str = "general"
+    extractor_model: str = "claude-sonnet-4.5"
 
 
 AGENT_CATEGORY_DEFAULTS = {
@@ -75,7 +76,14 @@ async def startup_event():
 
 @api_router.get("/")
 async def root():
-    return {"message": "AI Memory System API"}
+    return {"message": "Remember — AI Memory System API"}
+
+
+@api_router.get("/models")
+async def list_models():
+    """List available extractor/scorer models."""
+    from memory_system import AVAILABLE_MODELS
+    return [{"id": k, **v} for k, v in AVAILABLE_MODELS.items()]
 
 
 # ── Auth Endpoints ─────────────────────────────────────────────────
@@ -251,6 +259,7 @@ async def create_agent(req: AgentCreate, request: Request):
         "description": req.description,
         "category": category,
         "scoring_weights": weights,
+        "extractor_model": req.extractor_model,
         "owner_id": user["id"],
         "api_key": raw_key,
         "memory_count": 0,
@@ -648,6 +657,12 @@ async def v1_store_memories(request: V1MemoryRequest, req: Request = None):
 @api_router.post("/v1/chat", dependencies=[Depends(validate_api_key)])
 async def v1_chat(request: V1ChatRequest, req: Request = None):
     agent_id = await get_agent_id_from_key(req) if req else None
+    # Resolve agent's configured extractor model
+    agent_model = None
+    if agent_id:
+        agent_doc = await db.agents.find_one({"id": agent_id}, {"_id": 0})
+        if agent_doc:
+            agent_model = agent_doc.get("extractor_model")
     session_id = request.session_id or f"v1-{request.user_id}-{uuid.uuid4().hex[:8]}"
     execution_id = str(uuid.uuid4())
     msg_id = str(uuid.uuid4())
@@ -674,10 +689,10 @@ async def v1_chat(request: V1ChatRequest, req: Request = None):
                   "duration_ms": round(dur, 1)})
 
     t = datetime.now(timezone.utc)
-    scored = await memory_system.score_relevance(request.message, retrieved)
+    scored = await memory_system.score_relevance(request.message, retrieved, model=agent_model)
     dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
     nodes.append({"id": "relevance_scorer", "label": "Relevance Scorer", "type": "scorer", "status": "complete",
-                  "data": {"memories_scored": len(scored),
+                  "data": {"memories_scored": len(scored), "model": agent_model or "claude-sonnet-4.5",
                            "scores": [{"id": m["id"], "text": m["text"][:60], "relevance": round(m.get("relevance", 0), 3)} for m in scored]},
                   "duration_ms": round(dur, 1)})
 
@@ -689,7 +704,7 @@ async def v1_chat(request: V1ChatRequest, req: Request = None):
                   "duration_ms": round(dur, 1)})
 
     t = datetime.now(timezone.utc)
-    response_text = await memory_system.generate_response(request.message, passed)
+    response_text = await memory_system.generate_response(request.message, passed, model=agent_model)
     dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
     nodes.append({"id": "final_response", "label": "LLM Response", "type": "response", "status": "complete",
                   "data": {"context_memories": len(passed), "response_preview": response_text[:120]},
@@ -699,10 +714,10 @@ async def v1_chat(request: V1ChatRequest, req: Request = None):
         memory_system.update_memory_usage([m["id"] for m in passed])
 
     t = datetime.now(timezone.utc)
-    extracted = await memory_system.extract_memories(request.message, response_text)
+    extracted = await memory_system.extract_memories(request.message, response_text, model=agent_model)
     dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
     nodes.append({"id": "memory_extraction", "label": "Memory Extraction", "type": "extraction", "status": "complete",
-                  "data": {"extracted_count": len(extracted), "memories": extracted},
+                  "data": {"extracted_count": len(extracted), "memories": extracted, "model": agent_model or "claude-sonnet-4.5"},
                   "duration_ms": round(dur, 1)})
 
     t = datetime.now(timezone.utc)
