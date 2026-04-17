@@ -149,7 +149,7 @@ Use these memories naturally in your response when relevant. Don't explicitly me
             logger.warning(f"Memory extraction failed: {e}")
         return []
 
-    async def store_memories(self, memory_texts, user_id=None, agent_id=None):
+    async def store_memories(self, memory_texts, user_id=None, agent_id=None, session_id=None):
         stored = []
         for text in memory_texts:
             mid = str(uuid.uuid4())
@@ -168,12 +168,16 @@ Use these memories naturally in your response when relevant. Don't explicitly me
                 mapping['user_id'] = user_id
             if agent_id:
                 mapping['agent_id'] = agent_id
+            if session_id:
+                mapping['session_id'] = session_id
             self.redis_client.hset(f'memory:{mid}', mapping=mapping)
             self.redis_client.sadd('memories', mid)
             if user_id:
                 self.redis_client.sadd(f'user:{user_id}:memories', mid)
             if agent_id:
                 self.redis_client.sadd(f'agent:{agent_id}:memories', mid)
+            if session_id:
+                self.redis_client.sadd(f'session:{session_id}:memories', mid)
             stored.append({'id': mid, 'text': text})
         return stored
 
@@ -183,6 +187,7 @@ Use these memories naturally in your response when relevant. Don't explicitly me
             'text': data.get('text', ''),
             'user_id': data.get('user_id', ''),
             'agent_id': data.get('agent_id', ''),
+            'session_id': data.get('session_id', ''),
             'relevance': float(data.get('relevance', 0)),
             'recency': float(data.get('recency', 0.5)),
             'frequency': float(data.get('frequency', 0.1)),
@@ -234,6 +239,21 @@ Use these memories naturally in your response when relevant. Don't explicitly me
             return []
         try:
             mem_ids = self.redis_client.smembers(f'agent:{agent_id}:memories')
+        except Exception:
+            return []
+        memories = []
+        for mid in mem_ids:
+            data = self.redis_client.hgetall(f'memory:{mid}')
+            if data:
+                memories.append(self._parse_memory(mid, data))
+        memories.sort(key=lambda m: m['created_at'], reverse=True)
+        return memories
+
+    def get_memories_for_session(self, session_id):
+        if not self._redis_ok():
+            return []
+        try:
+            mem_ids = self.redis_client.smembers(f'session:{session_id}:memories')
         except Exception:
             return []
         memories = []

@@ -473,7 +473,7 @@ async def chat(request: ChatRequest):
     # Node 7: Memory Storage
     t = datetime.now(timezone.utc)
     try:
-        stored = await memory_system.store_memories(extracted)
+        stored = await memory_system.store_memories(extracted, session_id=request.session_id)
     except Exception as e:
         logger.error(f"Storage error: {e}")
         stored = []
@@ -546,8 +546,11 @@ async def chat(request: ChatRequest):
 
 
 @api_router.get("/memories")
-async def get_memories(search: Optional[str] = None):
-    memories = memory_system.get_all_memories()
+async def get_memories(search: Optional[str] = None, session_id: Optional[str] = None):
+    if session_id:
+        memories = memory_system.get_memories_for_session(session_id)
+    else:
+        memories = memory_system.get_all_memories()
     if search:
         search_lower = search.lower()
         memories = [m for m in memories if search_lower in m['text'].lower()]

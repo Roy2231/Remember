@@ -67,8 +67,12 @@ export default function ChatView() {
     }, []);
 
     const fetchMemories = useCallback(async () => {
-        try { const res = await axios.get(`${API}/memories`); setMemories(res.data); } catch (e) { console.error(e); }
-    }, []);
+        try {
+            const params = sessionId ? { session_id: sessionId } : {};
+            const res = await axios.get(`${API}/memories`, { params });
+            setMemories(res.data);
+        } catch (e) { console.error(e); }
+    }, [sessionId]);
 
     useEffect(() => { fetchMemories(); }, [fetchMemories]);
 
