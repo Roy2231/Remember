@@ -123,3 +123,10 @@ the response.
 - Retrieval is keyword overlap, standing in for a real vector search.
 - Playground sessions, memories and the API-key list are shared between all
   signed-in dashboard users rather than scoped per account.
+- LLM calls go through the `emergentintegrations` package, which is not on PyPI.
+  To run outside Emergent, replace `_make_chat` in `backend/memory_system.py`
+  with your own LLM client.
+
+## License
+
+[MIT](LICENSE)
