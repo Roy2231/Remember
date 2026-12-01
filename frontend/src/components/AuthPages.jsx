@@ -206,17 +206,20 @@ export function ForgotPasswordPage() {
                 ) : (
                     <div className="space-y-4" data-testid="reset-token-display">
                         <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-md p-3 text-xs text-emerald-400">
-                            Reset link sent! (In production this would be emailed)
+                            If an account exists with that email, a reset link has been sent.
                         </div>
+                        {/* The API only returns the token when the server runs with DEV_RETURN_RESET_TOKEN. */}
                         {resetToken && (
-                            <div className="bg-zinc-900 border border-zinc-800 rounded-md p-3">
-                                <p className="text-[10px] text-zinc-500 mb-1">Reset Token (demo):</p>
-                                <code className="text-xs font-mono text-zinc-300 break-all select-all">{resetToken}</code>
-                            </div>
+                            <>
+                                <div className="bg-zinc-900 border border-zinc-800 rounded-md p-3">
+                                    <p className="text-[10px] text-zinc-500 mb-1">Reset Token (dev mode):</p>
+                                    <code className="text-xs font-mono text-zinc-300 break-all select-all">{resetToken}</code>
+                                </div>
+                                <Button onClick={() => navigate(`/reset-password?token=${encodeURIComponent(resetToken)}`)} className="w-full bg-zinc-100 text-zinc-900 hover:bg-zinc-300 py-2.5" data-testid="go-to-reset">
+                                    Reset Password
+                                </Button>
+                            </>
                         )}
-                        <Button onClick={() => navigate(`/reset-password?token=${resetToken}`)} className="w-full bg-zinc-100 text-zinc-900 hover:bg-zinc-300 py-2.5" data-testid="go-to-reset">
-                            Reset Password
-                        </Button>
                     </div>
                 )}
 

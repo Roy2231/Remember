@@ -1,51 +1,111 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, APIRouter, HTTPException, Request, Depends
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
+from pymongo.errors import DuplicateKeyError
 import os
+import re
+import hashlib
 import logging
 import uuid
 import secrets
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import Optional, List
-from memory_system import MemorySystem
-from auth import (
-    hash_password, verify_password, create_access_token, create_refresh_token,
-    set_auth_cookies, get_current_user, seed_admin, validate_google_session,
-)
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
+
+from memory_system import (  # noqa: E402  (must load after .env)
+    MemorySystem, MemoryStoreUnavailable, AVAILABLE_MODELS,
+    DEFAULT_EXTRACTOR_MODEL, DEFAULT_THRESHOLD,
+)
+from auth import (  # noqa: E402
+    hash_password, verify_password, create_access_token, create_refresh_token,
+    set_auth_cookies, get_current_user, seed_admin, validate_google_session,
+)
+from benchmark_cases import BENCHMARK_CASES  # noqa: E402
+
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
 
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-app = FastAPI()
-api_router = APIRouter(prefix="/api")
-
 memory_system = MemorySystem()
 
-logger = logging.getLogger(__name__)
+MIN_PASSWORD_LENGTH = 6
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# Only for local development: return the reset token in the API response instead of emailing it.
+DEV_RETURN_RESET_TOKEN = os.environ.get("DEV_RETURN_RESET_TOKEN", "").lower() in ("1", "true", "yes")
 
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+def now_iso():
+    return utcnow().isoformat()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await seed_admin(db)
+    try:
+        await db.api_keys.create_index("key")
+        await db.sessions.create_index("id")
+        await db.executions.create_index("id")
+        await db.chat_messages.create_index([("session_id", 1), ("timestamp", 1)])
+        await db.users.create_index("user_id")
+        await db.agents.create_index("owner_id")
+    except Exception as e:
+        logger.warning(f"Could not create indexes: {e}")
+    yield
+    client.close()
+
+
+app = FastAPI(title="Remember — AI Memory System", lifespan=lifespan)
+
+
+async def require_user(request: Request):
+    """Dependency: the signed-in dashboard user (Bearer JWT or auth cookie)."""
+    return await get_current_user(request, db)
+
+
+# Public routes (auth + API-key protected V1 routes declare their own dependencies).
+api_router = APIRouter(prefix="/api")
+# Dashboard + playground routes: every one requires a signed-in user.
+private_router = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
+
+
+@app.exception_handler(MemoryStoreUnavailable)
+async def memory_store_unavailable_handler(request: Request, exc: MemoryStoreUnavailable):
+    return JSONResponse(status_code=503, content={"detail": "Memory store is temporarily unavailable"})
+
+
+# ── Request models ─────────────────────────────────────────────────
 
 class ChatRequest(BaseModel):
-    message: str
-    session_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    message: str = Field(min_length=1, max_length=8000)
+    session_id: str = Field(default_factory=lambda: str(uuid.uuid4()), min_length=1, max_length=128)
 
 
 class FeedbackRequest(BaseModel):
-    score: float
+    score: float = Field(ge=0, le=1)
 
 
 class AuthRegister(BaseModel):
     email: str
     password: str
-    name: str = ""
+    name: str = Field(default="", max_length=120)
 
 
 class AuthLogin(BaseModel):
@@ -54,10 +114,10 @@ class AuthLogin(BaseModel):
 
 
 class AgentCreate(BaseModel):
-    name: str
-    description: str = ""
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=1000)
     category: str = "general"
-    extractor_model: str = "claude-sonnet-4.5"
+    extractor_model: str = DEFAULT_EXTRACTOR_MODEL
 
 
 AGENT_CATEGORY_DEFAULTS = {
@@ -69,11 +129,6 @@ AGENT_CATEGORY_DEFAULTS = {
 }
 
 
-@app.on_event("startup")
-async def startup_event():
-    await seed_admin(db)
-
-
 @api_router.get("/")
 async def root():
     return {"message": "Remember — AI Memory System API"}
@@ -82,63 +137,69 @@ async def root():
 @api_router.get("/models")
 async def list_models():
     """List available extractor/scorer models."""
-    from memory_system import AVAILABLE_MODELS
     return [{"id": k, **v} for k, v in AVAILABLE_MODELS.items()]
 
 
 # ── Auth Endpoints ─────────────────────────────────────────────────
 
+def _auth_response(user_id, email, name, role, picture=None):
+    access = create_access_token(user_id, email)
+    refresh = create_refresh_token(user_id)
+    content = {"id": user_id, "email": email, "name": name, "role": role, "token": access}
+    if picture is not None:
+        content["picture"] = picture
+    resp = JSONResponse(content=content)
+    set_auth_cookies(resp, access, refresh)
+    return resp
+
+
 @api_router.post("/auth/register")
 async def register(request: AuthRegister):
     email = request.email.lower().strip()
-    existing = await db.auth_users.find_one({"email": email})
-    if existing:
+    if not EMAIL_RE.match(email):
+        raise HTTPException(status_code=400, detail="Enter a valid email address")
+    if len(request.password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if await db.auth_users.find_one({"email": email}):
         raise HTTPException(status_code=400, detail="Email already registered")
-    hashed = hash_password(request.password)
     user_doc = {
-        "email": email, "password_hash": hashed,
-        "name": request.name or email.split("@")[0],
+        "email": email, "password_hash": hash_password(request.password),
+        "name": request.name.strip() or email.split("@")[0],
         "role": "user",
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": now_iso(),
     }
-    result = await db.auth_users.insert_one(user_doc)
-    user_id = str(result.inserted_id)
-    access = create_access_token(user_id, email)
-    refresh = create_refresh_token(user_id)
-    resp = JSONResponse(content={"id": user_id, "email": email, "name": user_doc["name"], "role": "user", "token": access})
-    set_auth_cookies(resp, access, refresh)
-    return resp
+    try:
+        result = await db.auth_users.insert_one(user_doc)
+    except DuplicateKeyError:
+        # Two registrations for the same email raced each other.
+        raise HTTPException(status_code=400, detail="Email already registered")
+    return _auth_response(str(result.inserted_id), email, user_doc["name"], "user")
 
 
 @api_router.post("/auth/login")
 async def login(request: AuthLogin):
     email = request.email.lower().strip()
     user = await db.auth_users.find_one({"email": email})
-    if not user or not verify_password(request.password, user["password_hash"]):
+    if not user or not verify_password(request.password, user.get("password_hash", "")):
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    user_id = str(user["_id"])
-    access = create_access_token(user_id, email)
-    refresh = create_refresh_token(user_id)
-    resp = JSONResponse(content={"id": user_id, "email": email, "name": user.get("name", ""), "role": user.get("role", "user"), "token": access})
-    set_auth_cookies(resp, access, refresh)
-    return resp
+    user_id = user.get("user_id") or str(user["_id"])
+    return _auth_response(user_id, email, user.get("name", ""), user.get("role", "user"))
 
 
 @api_router.post("/auth/logout")
-async def logout():
+async def logout(request: Request):
+    session_token = request.cookies.get("session_token")
+    if session_token:
+        await db.user_sessions.delete_many({"session_token": session_token})
     resp = JSONResponse(content={"success": True})
-    resp.delete_cookie("access_token", path="/")
-    resp.delete_cookie("refresh_token", path="/")
+    for cookie in ("access_token", "refresh_token", "session_token"):
+        resp.delete_cookie(cookie, path="/")
     return resp
 
 
 @api_router.get("/auth/me")
-async def auth_me(request: Request):
-    try:
-        user = await get_current_user(request, db)
-        return user
-    except HTTPException:
-        raise
+async def auth_me(user: dict = Depends(require_user)):
+    return user
 
 
 # ── Google OAuth ───────────────────────────────────────────────────
@@ -147,41 +208,41 @@ async def auth_me(request: Request):
 async def google_callback(session_id: str):
     """Process Google OAuth callback — validate session_id with Emergent Auth."""
     google_data = await validate_google_session(session_id)
-    email = google_data["email"]
+    email = google_data["email"].lower().strip()
     name = google_data.get("name", "")
     picture = google_data.get("picture", "")
     session_token = google_data.get("session_token", "")
+    role = "user"
 
     # Upsert user
     existing = await db.auth_users.find_one({"email": email})
     if existing:
-        user_id = existing.get("user_id", str(existing["_id"]))
+        user_id = existing.get("user_id") or str(existing["_id"])
+        role = existing.get("role", "user")
         await db.auth_users.update_one(
             {"email": email},
-            {"$set": {"name": name, "picture": picture, "last_login": datetime.now(timezone.utc).isoformat()}}
+            {"$set": {"name": name, "picture": picture, "last_login": now_iso()}}
         )
     else:
         user_id = f"user_{uuid.uuid4().hex[:12]}"
         await db.auth_users.insert_one({
             "user_id": user_id, "email": email, "name": name, "picture": picture,
             "role": "user", "password_hash": "",
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": now_iso(),
         })
 
     # Store session
     if session_token:
         await db.user_sessions.insert_one({
             "user_id": user_id, "session_token": session_token,
-            "expires_at": (datetime.now(timezone.utc) + __import__('datetime').timedelta(days=7)).isoformat(),
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "expires_at": (utcnow() + timedelta(days=7)).isoformat(),
+            "created_at": now_iso(),
         })
 
     # Also generate JWT for localStorage approach
-    jwt_token = create_access_token(user_id, email)
-
     resp = JSONResponse(content={
-        "id": user_id, "email": email, "name": name, "role": "user",
-        "picture": picture, "token": jwt_token,
+        "id": user_id, "email": email, "name": name, "role": role,
+        "picture": picture, "token": create_access_token(user_id, email),
     })
     if session_token:
         resp.set_cookie(key="session_token", value=session_token, httponly=True, secure=True, samesite="none", max_age=604800, path="/")
@@ -199,48 +260,60 @@ class ResetPasswordRequest(BaseModel):
     new_password: str
 
 
+def _hash_reset_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
 @api_router.post("/auth/forgot-password")
 async def forgot_password(request: ForgotPasswordRequest):
-    """Generate a password reset token (in production, email this)."""
+    """Create a password reset token.
+
+    The token is never returned to the caller unless DEV_RETURN_RESET_TOKEN is set:
+    returning it would let anyone take over any account just by knowing the email.
+    Wire up an email provider here to deliver the reset link.
+    """
+    message = {"message": "If an account exists with that email, a reset link has been sent."}
     email = request.email.lower().strip()
     user = await db.auth_users.find_one({"email": email})
     if not user:
         # Don't reveal whether email exists
-        return {"message": "If an account exists with that email, a reset link has been sent."}
+        return message
 
     reset_token = secrets.token_urlsafe(32)
     await db.password_resets.insert_one({
         "email": email,
-        "token": reset_token,
-        "expires_at": (datetime.now(timezone.utc) + __import__('datetime').timedelta(hours=1)).isoformat(),
+        "token_hash": _hash_reset_token(reset_token),
+        "expires_at": (utcnow() + timedelta(hours=1)).isoformat(),
         "used": False,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": now_iso(),
     })
 
-    return {"message": "If an account exists with that email, a reset link has been sent.", "reset_token": reset_token}
+    if DEV_RETURN_RESET_TOKEN:
+        return {**message, "reset_token": reset_token}
+    return message
 
 
 @api_router.post("/auth/reset-password")
 async def reset_password(request: ResetPasswordRequest):
     """Reset password using a valid reset token."""
-    reset_doc = await db.password_resets.find_one({"token": request.token, "used": False}, {"_id": 0})
+    if len(request.new_password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+
+    reset_doc = await db.password_resets.find_one(
+        {"token_hash": _hash_reset_token(request.token), "used": False}, {"_id": 0})
     if not reset_doc:
         raise HTTPException(status_code=400, detail="Invalid or expired reset token")
 
-    expires_at = reset_doc.get("expires_at", "")
-    if isinstance(expires_at, str):
-        expires_at = datetime.fromisoformat(expires_at)
+    expires_at = datetime.fromisoformat(reset_doc["expires_at"])
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=timezone.utc)
-    if expires_at < datetime.now(timezone.utc):
+    if expires_at < utcnow():
         raise HTTPException(status_code=400, detail="Reset token has expired")
 
-    if len(request.new_password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
-
-    hashed = hash_password(request.new_password)
-    await db.auth_users.update_one({"email": reset_doc["email"]}, {"$set": {"password_hash": hashed}})
-    await db.password_resets.update_one({"token": request.token}, {"$set": {"used": True}})
+    await db.auth_users.update_one(
+        {"email": reset_doc["email"]}, {"$set": {"password_hash": hash_password(request.new_password)}})
+    # Invalidate every outstanding reset token for this account, not just this one.
+    await db.password_resets.update_many({"email": reset_doc["email"]}, {"$set": {"used": True}})
 
     return {"message": "Password reset successfully. You can now log in."}
 
@@ -248,51 +321,49 @@ async def reset_password(request: ResetPasswordRequest):
 # ── Agent Endpoints ────────────────────────────────────────────────
 
 @api_router.post("/agents")
-async def create_agent(req: AgentCreate, request: Request):
-    user = await get_current_user(request, db)
+async def create_agent(req: AgentCreate, user: dict = Depends(require_user)):
+    if req.extractor_model not in AVAILABLE_MODELS:
+        raise HTTPException(status_code=400, detail=f"Unknown model '{req.extractor_model}'")
     raw_key = "ak_" + secrets.token_hex(20)
     category = req.category if req.category in AGENT_CATEGORY_DEFAULTS else "general"
-    weights = AGENT_CATEGORY_DEFAULTS[category]
     agent = {
         "id": str(uuid.uuid4()),
-        "name": req.name,
+        "name": req.name.strip(),
         "description": req.description,
         "category": category,
-        "scoring_weights": weights,
+        "scoring_weights": dict(AGENT_CATEGORY_DEFAULTS[category]),
         "extractor_model": req.extractor_model,
         "owner_id": user["id"],
         "api_key": raw_key,
         "memory_count": 0,
         "user_count": 0,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": now_iso(),
     }
     await db.agents.insert_one(dict(agent))
     # Also create an API key entry for this agent
     await db.api_keys.insert_one({
-        "id": str(uuid.uuid4()), "key": raw_key, "name": f"Agent: {req.name}",
-        "active": True, "usage_count": 0, "agent_id": agent["id"],
-        "created_at": datetime.now(timezone.utc).isoformat(), "last_used": None,
+        "id": str(uuid.uuid4()), "key": raw_key, "name": f"Agent: {agent['name']}",
+        "active": True, "usage_count": 0, "agent_id": agent["id"], "owner_id": user["id"],
+        "created_at": now_iso(), "last_used": None,
     })
     return agent
 
 
 @api_router.get("/agents")
-async def list_agents(request: Request):
-    user = await get_current_user(request, db)
+async def list_agents(user: dict = Depends(require_user)):
     agents = await db.agents.find({"owner_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
-    # Enrich with live stats
+    # Enrich with API usage — one query for all agents instead of one per agent.
+    key_docs = await db.api_keys.find(
+        {"agent_id": {"$in": [a["id"] for a in agents]}}, {"_id": 0, "agent_id": 1, "usage_count": 1}
+    ).to_list(len(agents) or 1)
+    usage = {k["agent_id"]: k.get("usage_count", 0) for k in key_docs}
     for a in agents:
-        aid = a["id"]
-        # Count memories tagged with this agent's API key usage
-        key_doc = await db.api_keys.find_one({"agent_id": aid}, {"_id": 0})
-        usage = key_doc.get("usage_count", 0) if key_doc else 0
-        a["api_calls"] = usage
+        a["api_calls"] = usage.get(a["id"], 0)
     return agents
 
 
 @api_router.delete("/agents/{agent_id}")
-async def delete_agent(agent_id: str, request: Request):
-    user = await get_current_user(request, db)
+async def delete_agent(agent_id: str, user: dict = Depends(require_user)):
     result = await db.agents.delete_one({"id": agent_id, "owner_id": user["id"]})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Agent not found")
@@ -301,45 +372,201 @@ async def delete_agent(agent_id: str, request: Request):
 
 
 @api_router.get("/agents/{agent_id}")
-async def get_agent(agent_id: str, request: Request):
-    user = await get_current_user(request, db)
+async def get_agent(agent_id: str, user: dict = Depends(require_user)):
     agent = await db.agents.find_one({"id": agent_id, "owner_id": user["id"]}, {"_id": 0})
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found")
     # Enrich with live stats
     memories = memory_system.get_memories_for_agent(agent_id)
     agent["memory_count"] = len(memories)
-    user_ids = set(m.get("user_id", "") for m in memories if m.get("user_id"))
-    agent["user_count"] = len(user_ids)
+    agent["user_count"] = len({m["user_id"] for m in memories if m.get("user_id")})
     agent["avg_score"] = round(sum(m["final_score"] for m in memories) / len(memories), 3) if memories else 0
     agent["active_memories"] = sum(1 for m in memories if m.get("active", True))
     return agent
 
 
-# ── Session endpoints ──────────────────────────────────────────────
+# ── Memory pipeline (shared by the playground and the V1 API) ──────
 
-@api_router.get("/sessions")
+class _Trace:
+    """Collects the execution-trace nodes shown in the visualizer, timing each stage."""
+
+    def __init__(self):
+        self.nodes = []
+        self._start = time.perf_counter()
+        self._lap = self._start
+
+    def start(self):
+        self._lap = time.perf_counter()
+
+    def add(self, node_id, label, node_type, data, timed=True):
+        dur = (time.perf_counter() - self._lap) * 1000 if timed else 0
+        self.nodes.append({
+            "id": node_id, "label": label, "type": node_type, "status": "complete",
+            "data": data, "duration_ms": round(dur, 1),
+        })
+
+    def total_ms(self):
+        return round((time.perf_counter() - self._start) * 1000, 1)
+
+
+def _mem_summary(mem, text_limit=None):
+    text = mem["text"] if text_limit is None else mem["text"][:text_limit]
+    return {"id": mem["id"], "text": text, "score": round(mem.get("final_score", 0), 3)}
+
+
+async def run_memory_pipeline(message, session_id, *, user_id=None, agent_id=None,
+                              model=None, weights=None, playground=False):
+    """Retrieve → score → filter → respond → extract → store, recording an execution trace.
+
+    The scope (user_id / agent_id, or the playground pool) is applied to every stage so
+    one end user's memories are never retrieved, aged or reused for another.
+    """
+    scope = {"user_id": user_id, "agent_id": agent_id, "playground_only": playground}
+    trace = _Trace()
+
+    input_data = {"message": message}
+    if user_id:
+        input_data["user_id"] = user_id
+    trace.add("user_input", "User Input", "input", input_data, timed=False)
+
+    # Vector retrieval (simulated)
+    trace.start()
+    try:
+        retrieved = await memory_system.retrieve_memories(message, **scope)
+    except Exception as e:
+        logger.error(f"Retrieval error: {e}")
+        retrieved = []
+    trace.add("pinecone_retrieval", "Vector Retrieval", "retrieval", {
+        "query": message,
+        "candidates_found": len(retrieved),
+        "memories": [{"id": m["id"], "text": m["text"], "similarity": m.get("similarity", 0)} for m in retrieved],
+    })
+
+    # Relevance scorer (LLM)
+    trace.start()
+    try:
+        scored = await memory_system.score_relevance(message, retrieved, model=model)
+    except Exception as e:
+        logger.error(f"Scoring error: {e}")
+        scored = retrieved
+    trace.add("relevance_scorer", "Relevance Scorer", "scorer", {
+        "memories_scored": len(scored),
+        "model": model or "default",
+        "scores": [{"id": m["id"], "text": m["text"][:60], "relevance": round(m.get("relevance", 0), 3),
+                    "reason": m.get("relevance_reason", "")} for m in scored],
+    })
+
+    # Threshold filter
+    trace.start()
+    passed, filtered_out = await memory_system.filter_by_threshold(scored, weights=weights)
+    memory_system.persist_scores(passed + filtered_out)
+    trace.add("threshold_filter", "Threshold Filter", "filter", {
+        "threshold": DEFAULT_THRESHOLD,
+        "passed": len(passed),
+        "filtered_out": len(filtered_out),
+        "passed_memories": [_mem_summary(m, 60) for m in passed],
+        "discarded_memories": [_mem_summary(m, 60) for m in filtered_out],
+    })
+
+    # Final LLM response
+    trace.start()
+    try:
+        history = await db.chat_messages.find(
+            {"session_id": session_id}, {"_id": 0}
+        ).sort("timestamp", -1).limit(10).to_list(10)
+        history.reverse()
+        response_text = await memory_system.generate_response(message, passed, history, model=model)
+    except Exception as e:
+        logger.error(f"Response generation error: {e}")
+        response_text = "I'm having trouble generating a response right now. Please try again."
+    trace.add("final_response", "LLM Response", "response", {
+        "context_memories": len(passed),
+        "response_length": len(response_text),
+        "response_preview": response_text[:120],
+    })
+
+    if passed:
+        memory_system.update_memory_usage([m["id"] for m in passed], **scope)
+
+    # Memory extraction
+    trace.start()
+    try:
+        extracted = await memory_system.extract_memories(message, response_text, model=model)
+    except Exception as e:
+        logger.error(f"Extraction error: {e}")
+        extracted = []
+    trace.add("memory_extraction", "Memory Extraction", "extraction", {
+        "extracted_count": len(extracted),
+        "memories": extracted,
+        "model": model or DEFAULT_EXTRACTOR_MODEL,
+    })
+
+    # Memory storage
+    trace.start()
+    try:
+        stored = await memory_system.store_memories(
+            extracted, user_id=user_id, agent_id=agent_id, session_id=None if user_id else session_id)
+    except Exception as e:
+        logger.error(f"Storage error: {e}")
+        stored = []
+    trace.add("memory_storage", "Memory Storage", "storage", {
+        "stored_count": len(stored),
+        "memories": [{"id": s["id"], "text": s["text"]} for s in stored],
+    })
+
+    timestamp = now_iso()
+    execution = {
+        "id": str(uuid.uuid4()),
+        "session_id": session_id,
+        "nodes": trace.nodes,
+        "total_duration_ms": trace.total_ms(),
+        "timestamp": timestamp,
+    }
+    chat_msg = {
+        "id": str(uuid.uuid4()),
+        "session_id": session_id,
+        "message": message,
+        "response": response_text,
+        "execution_id": execution["id"],
+        "used_memories": [_mem_summary(m) for m in passed],
+        "discarded_memories": [_mem_summary(m) for m in filtered_out],
+        "timestamp": timestamp,
+    }
+    if user_id:
+        execution["user_id"] = user_id
+        chat_msg["user_id"] = user_id
+    if agent_id:
+        execution["agent_id"] = agent_id
+        chat_msg["agent_id"] = agent_id
+    await db.executions.insert_one(dict(execution))
+    await db.chat_messages.insert_one(dict(chat_msg))
+
+    return chat_msg, stored
+
+
+# ── Playground: sessions, chat, memories ───────────────────────────
+
+@private_router.get("/sessions")
 async def get_sessions():
-    sessions = await db.sessions.find({}, {"_id": 0}).sort("last_activity", -1).to_list(100)
-    return sessions
+    return await db.sessions.find({}, {"_id": 0}).sort("last_activity", -1).to_list(100)
 
 
-@api_router.post("/sessions")
+@private_router.post("/sessions")
 async def create_session():
     count = await db.sessions.count_documents({})
-    session_id = f"sess-{uuid.uuid4().hex[:8]}"
+    now = now_iso()
     session = {
-        "id": session_id,
+        "id": f"sess-{uuid.uuid4().hex[:8]}",
         "name": f"Session {count + 1}",
         "message_count": 0,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "last_activity": datetime.now(timezone.utc).isoformat(),
+        "created_at": now,
+        "last_activity": now,
     }
     await db.sessions.insert_one(dict(session))
     return session
 
 
-@api_router.delete("/sessions/{session_id}")
+@private_router.delete("/sessions/{session_id}")
 async def delete_session(session_id: str):
     await db.sessions.delete_one({"id": session_id})
     await db.chat_messages.delete_many({"session_id": session_id})
@@ -347,214 +574,32 @@ async def delete_session(session_id: str):
     return {"success": True}
 
 
-@api_router.post("/chat")
+@private_router.post("/chat")
 async def chat(request: ChatRequest):
-    execution_id = str(uuid.uuid4())
-    msg_id = str(uuid.uuid4())
-    nodes = []
-    start_time = datetime.now(timezone.utc)
-
-    # Node 1: User Input
-    nodes.append({
-        "id": "user_input",
-        "label": "User Input",
-        "type": "input",
-        "status": "complete",
-        "data": {"message": request.message},
-        "duration_ms": 0
-    })
-
-    # Node 2: Vector Retrieval (simulated Pinecone)
-    t = datetime.now(timezone.utc)
-    try:
-        retrieved = await memory_system.retrieve_memories(request.message)
-    except Exception as e:
-        logger.error(f"Retrieval error: {e}")
-        retrieved = []
-    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
-    nodes.append({
-        "id": "pinecone_retrieval",
-        "label": "Vector Retrieval",
-        "type": "retrieval",
-        "status": "complete",
-        "data": {
-            "query": request.message,
-            "candidates_found": len(retrieved),
-            "memories": [{"id": m["id"], "text": m["text"], "similarity": m.get("similarity", 0)} for m in retrieved]
-        },
-        "duration_ms": round(dur, 1)
-    })
-
-    # Node 3: Relevance Scorer (LLM)
-    t = datetime.now(timezone.utc)
-    try:
-        scored = await memory_system.score_relevance(request.message, retrieved)
-        # Persist scored relevance back to Redis
-        for mem in scored:
-            memory_system.redis_client.hset(f'memory:{mem["id"]}', 'relevance', str(round(mem.get('relevance', 0.5), 4)))
-    except Exception as e:
-        logger.error(f"Scoring error: {e}")
-        scored = retrieved
-    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
-    nodes.append({
-        "id": "relevance_scorer",
-        "label": "Relevance Scorer",
-        "type": "scorer",
-        "status": "complete",
-        "data": {
-            "memories_scored": len(scored),
-            "scores": [{"id": m["id"], "text": m["text"][:60], "relevance": round(m.get("relevance", 0), 3), "reason": m.get("relevance_reason", "")} for m in scored]
-        },
-        "duration_ms": round(dur, 1)
-    })
-
-    # Node 4: Threshold Filter
-    t = datetime.now(timezone.utc)
-    passed, filtered_out = await memory_system.filter_by_threshold(scored)
-    # Persist final_score back to Redis for all scored memories
-    for mem in passed + filtered_out:
-        memory_system.redis_client.hset(f'memory:{mem["id"]}', 'final_score', str(round(mem.get('final_score', 0), 4)))
-    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
-    nodes.append({
-        "id": "threshold_filter",
-        "label": "Threshold Filter",
-        "type": "filter",
-        "status": "complete",
-        "data": {
-            "threshold": 0.42,
-            "passed": len(passed),
-            "filtered_out": len(filtered_out),
-            "passed_memories": [{"id": m["id"], "text": m["text"][:60], "score": round(m.get("final_score", 0), 3)} for m in passed],
-            "discarded_memories": [{"id": m["id"], "text": m["text"][:60], "score": round(m.get("final_score", 0), 3)} for m in filtered_out]
-        },
-        "duration_ms": round(dur, 1)
-    })
-
-    # Node 5: Final LLM Response
-    t = datetime.now(timezone.utc)
-    try:
-        history = await db.chat_messages.find(
-            {"session_id": request.session_id}, {"_id": 0}
-        ).sort("timestamp", -1).limit(10).to_list(10)
-        history.reverse()
-        response_text = await memory_system.generate_response(request.message, passed, history)
-    except Exception as e:
-        logger.error(f"Response generation error: {e}")
-        response_text = "I'm having trouble generating a response right now. Please try again."
-    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
-    nodes.append({
-        "id": "final_response",
-        "label": "LLM Response",
-        "type": "response",
-        "status": "complete",
-        "data": {
-            "context_memories": len(passed),
-            "response_length": len(response_text),
-            "response_preview": response_text[:120]
-        },
-        "duration_ms": round(dur, 1)
-    })
-
-    # Update usage for memories that were used
-    if passed:
-        memory_system.update_memory_usage([m["id"] for m in passed])
-
-    # Node 6: Memory Extraction
-    t = datetime.now(timezone.utc)
-    try:
-        extracted = await memory_system.extract_memories(request.message, response_text)
-    except Exception as e:
-        logger.error(f"Extraction error: {e}")
-        extracted = []
-    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
-    nodes.append({
-        "id": "memory_extraction",
-        "label": "Memory Extraction",
-        "type": "extraction",
-        "status": "complete",
-        "data": {
-            "extracted_count": len(extracted),
-            "memories": extracted
-        },
-        "duration_ms": round(dur, 1)
-    })
-
-    # Node 7: Memory Storage
-    t = datetime.now(timezone.utc)
-    try:
-        stored = await memory_system.store_memories(extracted, session_id=request.session_id)
-    except Exception as e:
-        logger.error(f"Storage error: {e}")
-        stored = []
-    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
-    nodes.append({
-        "id": "memory_storage",
-        "label": "Memory Storage",
-        "type": "storage",
-        "status": "complete",
-        "data": {
-            "stored_count": len(stored),
-            "memories": [{"id": s["id"], "text": s["text"]} for s in stored]
-        },
-        "duration_ms": round(dur, 1)
-    })
-
-    total_dur = (datetime.now(timezone.utc) - start_time).total_seconds() * 1000
-
-    # Build execution trace
-    execution = {
-        "id": execution_id,
-        "session_id": request.session_id,
-        "nodes": nodes,
-        "total_duration_ms": round(total_dur, 1),
-        "timestamp": datetime.now(timezone.utc).isoformat()
-    }
-    await db.executions.insert_one(dict(execution))
-
-    used_mems = [{"id": m["id"], "text": m["text"], "score": round(m.get("final_score", 0), 3)} for m in passed]
-    discarded_mems = [{"id": m["id"], "text": m["text"], "score": round(m.get("final_score", 0), 3)} for m in filtered_out]
-
-    chat_msg = {
-        "id": msg_id,
-        "session_id": request.session_id,
-        "message": request.message,
-        "response": response_text,
-        "execution_id": execution_id,
-        "used_memories": used_mems,
-        "discarded_memories": discarded_mems,
-        "timestamp": datetime.now(timezone.utc).isoformat()
-    }
-    await db.chat_messages.insert_one(dict(chat_msg))
+    chat_msg, _ = await run_memory_pipeline(request.message, request.session_id, playground=True)
 
     # Auto-create or update session
-    existing_session = await db.sessions.find_one({"id": request.session_id}, {"_id": 0})
-    if not existing_session:
+    now = now_iso()
+    if await db.sessions.find_one({"id": request.session_id}, {"_id": 0}):
+        await db.sessions.update_one(
+            {"id": request.session_id},
+            {"$inc": {"message_count": 1}, "$set": {"last_activity": now}},
+        )
+    else:
         count = await db.sessions.count_documents({})
         await db.sessions.insert_one({
             "id": request.session_id,
             "name": f"Session {count + 1}",
             "message_count": 1,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "last_activity": datetime.now(timezone.utc).isoformat(),
+            "created_at": now,
+            "last_activity": now,
         })
-    else:
-        await db.sessions.update_one(
-            {"id": request.session_id},
-            {"$inc": {"message_count": 1}, "$set": {"last_activity": datetime.now(timezone.utc).isoformat()}},
-        )
 
-    return {
-        "id": msg_id,
-        "message": request.message,
-        "response": response_text,
-        "execution_id": execution_id,
-        "used_memories": used_mems,
-        "discarded_memories": discarded_mems,
-        "timestamp": chat_msg["timestamp"]
-    }
+    return {k: chat_msg[k] for k in (
+        "id", "message", "response", "execution_id", "used_memories", "discarded_memories", "timestamp")}
 
 
-@api_router.get("/memories")
+@private_router.get("/memories")
 async def get_memories(search: Optional[str] = None, session_id: Optional[str] = None):
     if session_id:
         memories = memory_system.get_memories_for_session(session_id)
@@ -566,25 +611,29 @@ async def get_memories(search: Optional[str] = None, session_id: Optional[str] =
     return memories
 
 
-@api_router.delete("/memories/{memory_id}")
+@private_router.delete("/memories/{memory_id}")
 async def delete_memory(memory_id: str):
-    memory_system.delete_memory(memory_id)
+    if not memory_system.delete_memory(memory_id):
+        raise HTTPException(status_code=404, detail="Memory not found")
     return {"success": True}
 
 
-@api_router.post("/memories/{memory_id}/feedback")
+@private_router.post("/memories/{memory_id}/feedback")
 async def submit_feedback(memory_id: str, request: FeedbackRequest):
-    memory_system.update_feedback(memory_id, request.score)
+    if not memory_system.update_feedback(memory_id, request.score):
+        raise HTTPException(status_code=404, detail="Memory not found")
     return {"success": True}
 
 
-@api_router.patch("/memories/{memory_id}/toggle")
+@private_router.patch("/memories/{memory_id}/toggle")
 async def toggle_memory(memory_id: str):
     active = memory_system.toggle_memory(memory_id)
+    if active is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
     return {"id": memory_id, "active": active}
 
 
-@api_router.get("/execution/{execution_id}")
+@private_router.get("/execution/{execution_id}")
 async def get_execution(execution_id: str):
     execution = await db.executions.find_one({"id": execution_id}, {"_id": 0})
     if not execution:
@@ -592,262 +641,174 @@ async def get_execution(execution_id: str):
     return execution
 
 
-@api_router.get("/chat/history")
+@private_router.get("/chat/history")
 async def get_chat_history(session_id: Optional[str] = None):
     query = {}
     if session_id:
         query["session_id"] = session_id
-    messages = await db.chat_messages.find(query, {"_id": 0}).sort("timestamp", 1).to_list(100)
-    return messages
+    return await db.chat_messages.find(query, {"_id": 0}).sort("timestamp", 1).to_list(100)
 
 
 # ── API Key validation ─────────────────────────────────────────────
 
 async def validate_api_key(request: Request):
+    """Dependency: the active API key document for the X-API-Key header."""
     api_key = request.headers.get("X-API-Key")
     if not api_key:
         raise HTTPException(status_code=401, detail="API key required in X-API-Key header")
-    key_doc = await db.api_keys.find_one({"key": api_key, "active": True}, {"_id": 0})
+    key_doc = await db.api_keys.find_one_and_update(
+        {"key": api_key, "active": True},
+        {"$inc": {"usage_count": 1}, "$set": {"last_used": now_iso()}},
+        projection={"_id": 0},
+    )
     if not key_doc:
         raise HTTPException(status_code=401, detail="Invalid or revoked API key")
-    await db.api_keys.update_one(
-        {"key": api_key},
-        {"$inc": {"usage_count": 1}, "$set": {"last_used": datetime.now(timezone.utc).isoformat()}}
-    )
     return key_doc
 
 
-async def get_agent_id_from_key(request: Request):
-    """Resolve agent_id from the API key header."""
-    api_key = request.headers.get("X-API-Key", "")
-    if api_key:
-        key_doc = await db.api_keys.find_one({"key": api_key, "active": True}, {"_id": 0})
-        if key_doc:
-            return key_doc.get("agent_id")
-    return None
+async def _agent_for_key(key_doc):
+    """The agent an API key belongs to (None for plain dashboard keys)."""
+    agent_id = key_doc.get("agent_id")
+    if not agent_id:
+        return None
+    return await db.agents.find_one({"id": agent_id}, {"_id": 0})
+
+
+async def _touch_user(user_id, **increments):
+    """Record activity for an end user of the V1 API."""
+    now = now_iso()
+    update = {"$set": {"last_seen": now}, "$setOnInsert": {"first_seen": now, "user_id": user_id}}
+    increments = {k: v for k, v in increments.items() if v}
+    if increments:
+        update["$inc"] = increments
+    await db.users.update_one({"user_id": user_id}, update, upsert=True)
 
 
 # ── V1 Integration Endpoints (API key required) ───────────────────
 
+USER_ID_FIELD = Field(min_length=1, max_length=128)
+
+
 class V1MemoryRequest(BaseModel):
-    user_id: str
-    memories: List[str]
+    user_id: str = USER_ID_FIELD
+    memories: List[str] = Field(max_length=100)
 
 
 class V1ChatRequest(BaseModel):
-    user_id: str
-    message: str
-    session_id: Optional[str] = None
+    user_id: str = USER_ID_FIELD
+    message: str = Field(min_length=1, max_length=8000)
+    session_id: Optional[str] = Field(default=None, max_length=128)
 
 
-@api_router.post("/v1/memories", dependencies=[Depends(validate_api_key)])
-async def v1_store_memories(request: V1MemoryRequest, req: Request = None):
-    agent_id = await get_agent_id_from_key(req) if req else None
-    stored = await memory_system.store_memories(request.memories, user_id=request.user_id, agent_id=agent_id)
-    now = datetime.now(timezone.utc).isoformat()
-    await db.users.update_one(
-        {"user_id": request.user_id},
-        {"$set": {"last_seen": now}, "$setOnInsert": {"first_seen": now, "user_id": request.user_id},
-         "$inc": {"memory_count": len(stored)}},
-        upsert=True
-    )
+@api_router.post("/v1/memories")
+async def v1_store_memories(request: V1MemoryRequest, key_doc: dict = Depends(validate_api_key)):
+    stored = await memory_system.store_memories(
+        request.memories, user_id=request.user_id, agent_id=key_doc.get("agent_id"))
+    await _touch_user(request.user_id, memory_count=len(stored))
     return {"stored": len(stored), "memories": [{"id": s["id"], "text": s["text"]} for s in stored]}
 
 
-@api_router.post("/v1/chat", dependencies=[Depends(validate_api_key)])
-async def v1_chat(request: V1ChatRequest, req: Request = None):
-    agent_id = await get_agent_id_from_key(req) if req else None
-    # Resolve agent's configured extractor model
-    agent_model = None
-    if agent_id:
-        agent_doc = await db.agents.find_one({"id": agent_id}, {"_id": 0})
-        if agent_doc:
-            agent_model = agent_doc.get("extractor_model")
+@api_router.post("/v1/chat")
+async def v1_chat(request: V1ChatRequest, key_doc: dict = Depends(validate_api_key)):
+    # Resolve the agent's configured model and scoring weights
+    agent = await _agent_for_key(key_doc) or {}
     session_id = request.session_id or f"v1-{request.user_id}-{uuid.uuid4().hex[:8]}"
-    execution_id = str(uuid.uuid4())
-    msg_id = str(uuid.uuid4())
-    nodes = []
-    start_time = datetime.now(timezone.utc)
 
-    nodes.append({"id": "user_input", "label": "User Input", "type": "input", "status": "complete",
-                  "data": {"message": request.message, "user_id": request.user_id}, "duration_ms": 0})
-
-    t = datetime.now(timezone.utc)
-    retrieved = await memory_system.retrieve_memories(request.message)
-    # Also get user-specific memories
-    user_mems = memory_system.get_memories_for_user(request.user_id)
-    # Merge candidates
-    retrieved_ids = {m["id"] for m in retrieved}
-    for um in user_mems:
-        if um["id"] not in retrieved_ids and um.get("active", True):
-            um["similarity"] = 0.1
-            retrieved.append(um)
-    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
-    nodes.append({"id": "pinecone_retrieval", "label": "Vector Retrieval", "type": "retrieval", "status": "complete",
-                  "data": {"candidates_found": len(retrieved),
-                           "memories": [{"id": m["id"], "text": m["text"], "similarity": m.get("similarity", 0)} for m in retrieved]},
-                  "duration_ms": round(dur, 1)})
-
-    t = datetime.now(timezone.utc)
-    scored = await memory_system.score_relevance(request.message, retrieved, model=agent_model)
-    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
-    nodes.append({"id": "relevance_scorer", "label": "Relevance Scorer", "type": "scorer", "status": "complete",
-                  "data": {"memories_scored": len(scored), "model": agent_model or "claude-sonnet-4.5",
-                           "scores": [{"id": m["id"], "text": m["text"][:60], "relevance": round(m.get("relevance", 0), 3)} for m in scored]},
-                  "duration_ms": round(dur, 1)})
-
-    t = datetime.now(timezone.utc)
-    passed, filtered_out = await memory_system.filter_by_threshold(scored)
-    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
-    nodes.append({"id": "threshold_filter", "label": "Threshold Filter", "type": "filter", "status": "complete",
-                  "data": {"threshold": 0.42, "passed": len(passed), "filtered_out": len(filtered_out)},
-                  "duration_ms": round(dur, 1)})
-
-    t = datetime.now(timezone.utc)
-    response_text = await memory_system.generate_response(request.message, passed, model=agent_model)
-    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
-    nodes.append({"id": "final_response", "label": "LLM Response", "type": "response", "status": "complete",
-                  "data": {"context_memories": len(passed), "response_preview": response_text[:120]},
-                  "duration_ms": round(dur, 1)})
-
-    if passed:
-        memory_system.update_memory_usage([m["id"] for m in passed])
-
-    t = datetime.now(timezone.utc)
-    extracted = await memory_system.extract_memories(request.message, response_text, model=agent_model)
-    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
-    nodes.append({"id": "memory_extraction", "label": "Memory Extraction", "type": "extraction", "status": "complete",
-                  "data": {"extracted_count": len(extracted), "memories": extracted, "model": agent_model or "claude-sonnet-4.5"},
-                  "duration_ms": round(dur, 1)})
-
-    t = datetime.now(timezone.utc)
-    stored = await memory_system.store_memories(extracted, user_id=request.user_id, agent_id=agent_id)
-    dur = (datetime.now(timezone.utc) - t).total_seconds() * 1000
-    nodes.append({"id": "memory_storage", "label": "Memory Storage", "type": "storage", "status": "complete",
-                  "data": {"stored_count": len(stored)},
-                  "duration_ms": round(dur, 1)})
-
-    total_dur = (datetime.now(timezone.utc) - start_time).total_seconds() * 1000
-    execution = {"id": execution_id, "session_id": session_id, "user_id": request.user_id,
-                 "nodes": nodes, "total_duration_ms": round(total_dur, 1),
-                 "timestamp": datetime.now(timezone.utc).isoformat()}
-    await db.executions.insert_one(dict(execution))
-
-    used_mems = [{"id": m["id"], "text": m["text"], "score": round(m.get("final_score", 0), 3)} for m in passed]
-    chat_msg = {"id": msg_id, "session_id": session_id, "user_id": request.user_id,
-                "message": request.message, "response": response_text,
-                "execution_id": execution_id, "used_memories": used_mems,
-                "timestamp": datetime.now(timezone.utc).isoformat()}
-    await db.chat_messages.insert_one(dict(chat_msg))
-
-    now = datetime.now(timezone.utc).isoformat()
-    await db.users.update_one(
-        {"user_id": request.user_id},
-        {"$set": {"last_seen": now}, "$setOnInsert": {"first_seen": now, "user_id": request.user_id},
-         "$inc": {"memory_count": len(stored), "session_count": 0, "chat_count": 1}},
-        upsert=True
+    chat_msg, stored = await run_memory_pipeline(
+        request.message, session_id,
+        user_id=request.user_id, agent_id=key_doc.get("agent_id"),
+        model=agent.get("extractor_model"), weights=agent.get("scoring_weights"),
     )
+    await _touch_user(request.user_id, memory_count=len(stored), chat_count=1)
 
-    return {"id": msg_id, "response": response_text, "execution_id": execution_id,
-            "used_memories": used_mems, "new_memories": len(stored)}
+    return {"id": chat_msg["id"], "response": chat_msg["response"], "execution_id": chat_msg["execution_id"],
+            "session_id": session_id, "used_memories": chat_msg["used_memories"], "new_memories": len(stored)}
 
 
-@api_router.get("/v1/users/{user_id}/memories", dependencies=[Depends(validate_api_key)])
-async def v1_get_user_memories(user_id: str):
-    memories = memory_system.get_memories_for_user(user_id)
-    return memories
+@api_router.get("/v1/users/{user_id}/memories")
+async def v1_get_user_memories(user_id: str, key_doc: dict = Depends(validate_api_key)):
+    return memory_system.get_memories_for_user(user_id, agent_id=key_doc.get("agent_id"))
 
 
 # ── Dashboard Endpoints ────────────────────────────────────────────
 
-@api_router.get("/dashboard/stats")
+@private_router.get("/dashboard/stats")
 async def dashboard_stats():
-    total_users = await db.users.count_documents({})
-    total_memories = len(memory_system.get_all_memories())
-    total_sessions = await db.sessions.count_documents({})
-    total_chats = await db.chat_messages.count_documents({})
-    total_executions = await db.executions.count_documents({})
-    total_api_keys = await db.api_keys.count_documents({"active": True})
-    # API usage
-    pipeline = [{"$group": {"_id": None, "total": {"$sum": "$usage_count"}}}]
-    usage_result = await db.api_keys.aggregate(pipeline).to_list(1)
-    total_api_calls = usage_result[0]["total"] if usage_result else 0
+    usage_result = await db.api_keys.aggregate(
+        [{"$group": {"_id": None, "total": {"$sum": "$usage_count"}}}]).to_list(1)
     return {
-        "total_users": total_users,
-        "total_memories": total_memories,
-        "total_sessions": total_sessions,
-        "total_chats": total_chats,
-        "total_executions": total_executions,
-        "total_api_keys": total_api_keys,
-        "total_api_calls": total_api_calls,
+        "total_users": await db.users.count_documents({}),
+        "total_memories": memory_system.count_memories(),
+        "total_sessions": await db.sessions.count_documents({}),
+        "total_chats": await db.chat_messages.count_documents({}),
+        "total_executions": await db.executions.count_documents({}),
+        "total_api_keys": await db.api_keys.count_documents({"active": True}),
+        "total_api_calls": usage_result[0]["total"] if usage_result else 0,
     }
 
 
-@api_router.get("/dashboard/users")
+@private_router.get("/dashboard/users")
 async def dashboard_users(search: Optional[str] = None):
     query = {}
     if search:
-        query["user_id"] = {"$regex": search, "$options": "i"}
+        # Escape so user input is matched literally, not run as a regex.
+        query["user_id"] = {"$regex": re.escape(search), "$options": "i"}
     users = await db.users.find(query, {"_id": 0}).sort("last_seen", -1).to_list(200)
-    # Enrich with live memory count from Redis
+    # Enrich with live memory counts from Redis (single round trip)
+    counts = memory_system.count_memories_for_users([u.get("user_id", "") for u in users])
     for u in users:
-        uid = u.get("user_id", "")
-        mems = memory_system.get_memories_for_user(uid)
-        u["memory_count"] = len(mems)
+        u["memory_count"] = counts.get(u.get("user_id", ""), 0)
     return users
 
 
-@api_router.get("/dashboard/users/{user_id}")
+@private_router.get("/dashboard/users/{user_id}")
 async def dashboard_user_detail(user_id: str):
     user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    memories = memory_system.get_memories_for_user(user_id)
-    chats = await db.chat_messages.find({"user_id": user_id}, {"_id": 0}).sort("timestamp", -1).to_list(50)
-    executions = await db.executions.find({"user_id": user_id}, {"_id": 0}).sort("timestamp", -1).to_list(20)
     return {
         "user": user,
-        "memories": memories,
-        "chats": chats,
-        "executions": executions,
+        "memories": memory_system.get_memories_for_user(user_id),
+        "chats": await db.chat_messages.find({"user_id": user_id}, {"_id": 0}).sort("timestamp", -1).to_list(50),
+        "executions": await db.executions.find({"user_id": user_id}, {"_id": 0}).sort("timestamp", -1).to_list(20),
     }
 
 
 class ApiKeyCreateRequest(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=120)
 
 
-@api_router.get("/dashboard/api-keys")
+@private_router.get("/dashboard/api-keys")
 async def list_api_keys():
     keys = await db.api_keys.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
     # Mask full key, show preview only
     for k in keys:
-        full_key = k.get("key", "")
-        k["key_preview"] = full_key[:7] + "..." + full_key[-4:] if len(full_key) > 11 else full_key
-        del k["key"]
+        full_key = k.pop("key", "")
+        k["key_preview"] = full_key[:7] + "..." + full_key[-4:] if len(full_key) > 11 else "..."
     return keys
 
 
-@api_router.post("/dashboard/api-keys")
-async def create_api_key(request: ApiKeyCreateRequest):
+@private_router.post("/dashboard/api-keys")
+async def create_api_key(request: ApiKeyCreateRequest, user: dict = Depends(require_user)):
     raw_key = "mk_live_" + secrets.token_hex(20)
     key_doc = {
         "id": str(uuid.uuid4()),
         "key": raw_key,
-        "name": request.name,
+        "name": request.name.strip(),
         "active": True,
         "usage_count": 0,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "owner_id": user["id"],
+        "created_at": now_iso(),
         "last_used": None,
     }
     await db.api_keys.insert_one(dict(key_doc))
-    return {"id": key_doc["id"], "key": raw_key, "name": request.name, "created_at": key_doc["created_at"]}
+    return {"id": key_doc["id"], "key": raw_key, "name": key_doc["name"], "created_at": key_doc["created_at"]}
 
 
-@api_router.delete("/dashboard/api-keys/{key_id}")
+@private_router.delete("/dashboard/api-keys/{key_id}")
 async def revoke_api_key(key_id: str):
     result = await db.api_keys.update_one({"id": key_id}, {"$set": {"active": False}})
-    if result.modified_count == 0:
+    if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="API key not found")
     return {"success": True}
 
@@ -855,70 +816,56 @@ async def revoke_api_key(key_id: str):
 # ── Hook Endpoints (for CLI / MCP integration) ────────────────────
 
 class HookContextRequest(BaseModel):
-    user_id: str
-    message: str
-    max_memories: int = 10
+    user_id: str = USER_ID_FIELD
+    message: str = Field(min_length=1, max_length=8000)
+    max_memories: int = Field(default=10, ge=1, le=50)
 
 
 class HookProcessRequest(BaseModel):
-    user_id: str
-    message: str
-    response: str
+    user_id: str = USER_ID_FIELD
+    message: str = Field(max_length=8000)
+    response: str = Field(max_length=32000)
 
 
-@api_router.post("/v1/hook/context", dependencies=[Depends(validate_api_key)])
-async def hook_get_context(request: HookContextRequest):
+@api_router.post("/v1/hook/context")
+async def hook_get_context(request: HookContextRequest, key_doc: dict = Depends(validate_api_key)):
     """Return memory-augmented system prompt for a message."""
-    # Retrieve and score memories for this user
-    user_mems = memory_system.get_memories_for_user(request.user_id)
-    active_mems = [m for m in user_mems if m.get("active", True)]
+    agent = await _agent_for_key(key_doc) or {}
+    agent_id = key_doc.get("agent_id")
 
-    # Also do keyword retrieval
-    retrieved = await memory_system.retrieve_memories(request.message)
-    retrieved_ids = {m["id"] for m in retrieved}
-    for um in active_mems:
-        if um["id"] not in retrieved_ids:
-            um["similarity"] = 0.05
-            retrieved.append(um)
-
-    # Score relevance
-    scored = await memory_system.score_relevance(request.message, retrieved[:request.max_memories])
-
-    # Filter by threshold
-    passed, filtered_out = await memory_system.filter_by_threshold(scored)
+    # Candidates come only from this user's own memories.
+    retrieved = await memory_system.retrieve_memories(
+        request.message, limit=request.max_memories, user_id=request.user_id, agent_id=agent_id)
+    scored = await memory_system.score_relevance(request.message, retrieved, model=agent.get("extractor_model"))
+    passed, filtered_out = await memory_system.filter_by_threshold(scored, weights=agent.get("scoring_weights"))
 
     # Build system prompt prefix
     if passed:
         lines = ["[Memory Context - The following are known facts about this user:]"]
-        for m in passed:
-            lines.append(f"- {m['text']} (confidence: {m.get('final_score', 0):.2f})")
+        lines += [f"- {m['text']} (confidence: {m.get('final_score', 0):.2f})" for m in passed]
         lines.append("[End Memory Context]")
         context_prompt = "\n".join(lines)
     else:
         context_prompt = ""
 
+    available = memory_system.get_memories_for_user(request.user_id, agent_id=agent_id)
     return {
         "context": context_prompt,
-        "memories_used": [{"id": m["id"], "text": m["text"], "score": round(m.get("final_score", 0), 3)} for m in passed],
-        "memories_available": len(active_mems),
+        "memories_used": [_mem_summary(m) for m in passed],
+        "memories_available": sum(1 for m in available if m.get("active", True)),
         "memories_filtered": len(filtered_out),
     }
 
 
-@api_router.post("/v1/hook/process", dependencies=[Depends(validate_api_key)])
-async def hook_process_turn(request: HookProcessRequest, req: Request = None):
+@api_router.post("/v1/hook/process")
+async def hook_process_turn(request: HookProcessRequest, key_doc: dict = Depends(validate_api_key)):
     """Extract and store memories from a conversation turn."""
-    agent_id = await get_agent_id_from_key(req) if req else None
-    extracted = await memory_system.extract_memories(request.message, request.response)
-    stored = await memory_system.store_memories(extracted, user_id=request.user_id, agent_id=agent_id)
-
-    now = datetime.now(timezone.utc).isoformat()
-    await db.users.update_one(
-        {"user_id": request.user_id},
-        {"$set": {"last_seen": now}, "$setOnInsert": {"first_seen": now, "user_id": request.user_id},
-         "$inc": {"memory_count": len(stored)}},
-        upsert=True
-    )
+    agent = await _agent_for_key(key_doc) or {}
+    extracted = await memory_system.extract_memories(
+        request.message, request.response, model=agent.get("extractor_model"))
+    stored = await memory_system.store_memories(
+        extracted, user_id=request.user_id, agent_id=key_doc.get("agent_id"))
+    await _touch_user(request.user_id, memory_count=len(stored))
 
     return {
         "extracted": extracted,
@@ -930,17 +877,31 @@ async def hook_process_turn(request: HookProcessRequest, req: Request = None):
 @api_router.get("/v1/hook/install")
 async def get_hook_script():
     """Download the memory hook CLI/MCP script."""
-    from fastapi.responses import PlainTextResponse
     script_path = ROOT_DIR / "static" / "memory_hook.py"
     if not script_path.exists():
         raise HTTPException(status_code=404, detail="Hook script not found")
-    return PlainTextResponse(content=script_path.read_text(), media_type="text/x-python",
+    return PlainTextResponse(content=script_path.read_text(encoding="utf-8"), media_type="text/x-python",
                              headers={"Content-Disposition": "attachment; filename=memory_hook.py"})
 
 
 # ── Evaluation Endpoints ───────────────────────────────────────────
 
-@api_router.get("/dashboard/eval/metrics")
+def _latency_summary(values):
+    s = sorted(values)
+    n = len(s)
+    if not n:
+        return {"avg_ms": 0, "p50_ms": 0, "p95_ms": 0, "min_ms": 0, "max_ms": 0, "count": 0}
+    return {
+        "avg_ms": round(sum(s) / n, 1),
+        "p50_ms": round(s[n // 2], 1),
+        "p95_ms": round(s[min(int(n * 0.95), n - 1)], 1),
+        "min_ms": round(s[0], 1),
+        "max_ms": round(s[-1], 1),
+        "count": n,
+    }
+
+
+@private_router.get("/dashboard/eval/metrics")
 async def eval_metrics():
     """Aggregate latency and quality metrics from execution traces."""
     executions = await db.executions.find({}, {"_id": 0}).sort("timestamp", -1).to_list(200)
@@ -948,7 +909,6 @@ async def eval_metrics():
     node_latencies = {}
     total_durations = []
     memory_hits = 0
-    total_queries = len(executions)
     total_memories_used = 0
     total_memories_filtered = 0
 
@@ -956,243 +916,145 @@ async def eval_metrics():
         total_durations.append(ex.get("total_duration_ms", 0))
         for node in ex.get("nodes", []):
             nid = node["id"]
-            dur = node.get("duration_ms", 0)
-            if nid not in node_latencies:
-                node_latencies[nid] = []
-            node_latencies[nid].append(dur)
+            node_latencies.setdefault(nid, []).append(node.get("duration_ms", 0))
             if nid == "threshold_filter":
                 p = node.get("data", {}).get("passed", 0)
-                f = node.get("data", {}).get("filtered_out", 0)
                 total_memories_used += p
-                total_memories_filtered += f
+                total_memories_filtered += node.get("data", {}).get("filtered_out", 0)
                 if p > 0:
                     memory_hits += 1
 
-    avg_latencies = {}
-    for nid, lats in node_latencies.items():
-        s = sorted(lats)
-        n = len(s)
-        avg_latencies[nid] = {
-            "avg_ms": round(sum(s) / n, 1) if n else 0,
-            "p50_ms": round(s[n // 2], 1) if n else 0,
-            "p95_ms": round(s[min(int(n * 0.95), n - 1)], 1) if n else 0,
-            "min_ms": round(s[0], 1) if n else 0,
-            "max_ms": round(s[-1], 1) if n else 0,
-            "count": n,
-        }
-
+    total = _latency_summary(total_durations)
+    total_queries = len(executions)
     return {
         "total_executions": total_queries,
-        "avg_total_latency_ms": round(sum(total_durations) / len(total_durations), 1) if total_durations else 0,
-        "p50_latency_ms": round(sorted(total_durations)[len(total_durations) // 2], 1) if total_durations else 0,
-        "p95_latency_ms": round(sorted(total_durations)[min(int(len(total_durations) * 0.95), len(total_durations) - 1)], 1) if total_durations else 0,
+        "avg_total_latency_ms": total["avg_ms"],
+        "p50_latency_ms": total["p50_ms"],
+        "p95_latency_ms": total["p95_ms"],
         "memory_hit_rate": round(memory_hits / total_queries * 100, 1) if total_queries else 0,
         "total_memories_used": total_memories_used,
         "total_memories_filtered": total_memories_filtered,
-        "node_latencies": avg_latencies,
+        "node_latencies": {nid: _latency_summary(lats) for nid, lats in node_latencies.items()},
     }
 
 
-BENCHMARK_CASES = [
-    {
-        "id": "qa_basic_recall",
-        "category": "question_answering",
-        "name": "Basic Fact Recall",
-        "setup_memories": ["User's name is Alice", "Alice works at Google as a senior engineer", "Alice prefers Python over JavaScript"],
-        "query": "Where does Alice work?",
-        "expected_keywords": ["Google"],
-    },
-    {
-        "id": "qa_preference",
-        "category": "question_answering",
-        "name": "Preference Recall",
-        "setup_memories": ["User loves hiking in mountains", "User dislikes cold weather", "User's favorite food is sushi"],
-        "query": "What does the user enjoy doing outdoors?",
-        "expected_keywords": ["hiking", "mountain"],
-    },
-    {
-        "id": "retrieval_relevance",
-        "category": "retrieval_quality",
-        "name": "Relevant Memory Selection",
-        "setup_memories": [
-            "User is building a React dashboard",
-            "User likes playing chess on weekends",
-            "User needs help with TypeScript generics",
-            "User enjoys cooking Italian food",
-        ],
-        "query": "Help me with my frontend project",
-        "expected_memories": ["React dashboard", "TypeScript"],
-        "noise_memories": ["chess", "cooking"],
-    },
-    {
-        "id": "retrieval_threshold",
-        "category": "retrieval_quality",
-        "name": "Threshold Filtering",
-        "setup_memories": [
-            "User's project deadline is next Friday",
-            "User bought a new guitar last month",
-            "User needs to deploy to AWS",
-        ],
-        "query": "What are my work deadlines?",
-        "expected_memories": ["deadline", "Friday"],
-        "noise_memories": ["guitar"],
-    },
-    {
-        "id": "multihop_combine",
-        "category": "multi_hop_reasoning",
-        "name": "Multi-Hop Inference",
-        "setup_memories": [
-            "User works at a startup called NexTech",
-            "NexTech is building an AI-powered CRM",
-            "User leads the backend team at NexTech",
-        ],
-        "query": "What is the user responsible for at their company?",
-        "expected_keywords": ["backend", "AI", "CRM"],
-    },
-    {
-        "id": "consistency_check",
-        "category": "memory_consistency",
-        "name": "Memory Consistency",
-        "setup_memories": [
-            "User moved from San Francisco to New York",
-            "User currently lives in New York",
-            "User's favorite restaurant is in Brooklyn",
-        ],
-        "query": "Where does the user live?",
-        "expected_keywords": ["New York"],
-        "contradicted_keywords": ["San Francisco"],
-    },
-]
+async def _run_benchmark_case(tc):
+    bench_user = f"__bench_{tc['id']}_{uuid.uuid4().hex[:6]}"
+    case_start = time.time()
+    stored = []
+    try:
+        # Store test memories
+        stored = await memory_system.store_memories(tc["setup_memories"], user_id=bench_user)
+
+        # Retrieve (fast — no LLM)
+        t0 = time.time()
+        user_mems = memory_system.get_memories_for_user(bench_user)
+        # Use all user memories as candidates (simulating perfect retrieval for benchmark)
+        for um in user_mems:
+            um["relevance"] = um.get("similarity", 0.6)
+        retrieval_ms = (time.time() - t0) * 1000
+
+        # Apply threshold filter using default scores
+        t0 = time.time()
+        passed, filtered_out = await memory_system.filter_by_threshold(user_mems)
+        filter_ms = (time.time() - t0) * 1000
+
+        # If nothing passed threshold, use all memories for benchmark fairness
+        if not passed:
+            passed = user_mems
+
+        # Generate LLM response (the only LLM call per test)
+        t0 = time.time()
+        response = await memory_system.generate_response(tc["query"], passed)
+        response_ms = (time.time() - t0) * 1000
+
+        total_ms = (time.time() - case_start) * 1000
+
+        # Evaluate QA accuracy
+        resp_lower = response.lower()
+        expected_kws = tc.get("expected_keywords", [])
+        kw_hits = sum(1 for kw in expected_kws if kw.lower() in resp_lower)
+        qa_accuracy = kw_hits / len(expected_kws) if expected_kws else 1.0
+
+        # Evaluate retrieval precision
+        passed_texts = " ".join(m.get("text", "").lower() for m in passed)
+        expected_mems = tc.get("expected_memories", [])
+        noise_mems = tc.get("noise_memories", [])
+        retrieval_precision = 1.0
+        if expected_mems:
+            mem_hits = sum(1 for em in expected_mems if em.lower() in passed_texts)
+            retrieval_precision = mem_hits / len(expected_mems)
+        noise_included = sum(1 for nm in noise_mems if nm.lower() in passed_texts)
+        noise_rejection = 1.0 - (noise_included / len(noise_mems)) if noise_mems else 1.0
+
+        # Consistency check
+        contradicted = tc.get("contradicted_keywords", [])
+        consistency = 1.0
+        if contradicted:
+            bad_hits = sum(1 for ck in contradicted if ck.lower() in resp_lower and not any(ek.lower() in resp_lower for ek in expected_kws))
+            consistency = 1.0 - (bad_hits / len(contradicted))
+
+        overall_score = (qa_accuracy * 0.4 + retrieval_precision * 0.3 + noise_rejection * 0.2 + consistency * 0.1)
+
+        return {
+            "id": tc["id"], "name": tc["name"], "category": tc["category"],
+            "query": tc["query"], "memories_stored": len(stored),
+            "memories_retrieved": len(passed), "memories_filtered": len(filtered_out),
+            "response_preview": response[:150],
+            "qa_accuracy": round(qa_accuracy, 3), "retrieval_precision": round(retrieval_precision, 3),
+            "noise_rejection": round(noise_rejection, 3), "consistency": round(consistency, 3),
+            "overall_score": round(overall_score, 3), "passed": overall_score >= 0.5,
+            "latency": {"retrieval_ms": round(retrieval_ms, 1), "scoring_ms": 0,
+                        "filter_ms": round(filter_ms, 1), "response_ms": round(response_ms, 1),
+                        "total_ms": round(total_ms, 1)},
+        }
+    except Exception as e:
+        logger.error(f"Benchmark {tc['id']} failed: {e}")
+        return {
+            "id": tc["id"], "name": tc["name"], "category": tc["category"],
+            "query": tc["query"], "passed": False, "overall_score": 0,
+            "error": str(e), "latency": {"total_ms": round((time.time() - case_start) * 1000, 1)},
+        }
+    finally:
+        for s in stored:
+            memory_system.delete_memory(s["id"])
 
 
-@api_router.post("/dashboard/eval/benchmark")
+@private_router.post("/dashboard/eval/benchmark")
 async def run_benchmark():
     """Run simplified LoCoMo-style benchmark suite."""
-    results = []
     overall_start = time.time()
-
-    for tc in BENCHMARK_CASES:
-        bench_user = f"__bench_{tc['id']}_{uuid.uuid4().hex[:6]}"
-        case_start = time.time()
-        stored = []
-
-        try:
-            # Store test memories
-            stored = await memory_system.store_memories(tc["setup_memories"], user_id=bench_user)
-
-            # Retrieve (fast — no LLM)
-            t0 = time.time()
-            user_mems = memory_system.get_memories_for_user(bench_user)
-            # Use all user memories as candidates (simulating perfect retrieval for benchmark)
-            for um in user_mems:
-                um["relevance"] = um.get("similarity", 0.6)
-            retrieval_ms = (time.time() - t0) * 1000
-
-            # Apply threshold filter using default scores
-            t0 = time.time()
-            passed, filtered_out = await memory_system.filter_by_threshold(user_mems)
-            filter_ms = (time.time() - t0) * 1000
-
-            # If nothing passed threshold, use all memories for benchmark fairness
-            if not passed:
-                passed = user_mems
-
-            # Generate LLM response (the only LLM call per test)
-            t0 = time.time()
-            response = await memory_system.generate_response(tc["query"], passed)
-            response_ms = (time.time() - t0) * 1000
-
-            total_ms = (time.time() - case_start) * 1000
-
-            # Evaluate QA accuracy
-            resp_lower = response.lower()
-            expected_kws = tc.get("expected_keywords", [])
-            kw_hits = sum(1 for kw in expected_kws if kw.lower() in resp_lower)
-            qa_accuracy = kw_hits / len(expected_kws) if expected_kws else 1.0
-
-            # Evaluate retrieval precision
-            passed_texts = " ".join(m.get("text", "").lower() for m in passed)
-            expected_mems = tc.get("expected_memories", [])
-            noise_mems = tc.get("noise_memories", [])
-            retrieval_precision = 1.0
-            if expected_mems:
-                mem_hits = sum(1 for em in expected_mems if em.lower() in passed_texts)
-                retrieval_precision = mem_hits / len(expected_mems)
-            noise_included = sum(1 for nm in noise_mems if nm.lower() in passed_texts)
-            noise_rejection = 1.0 - (noise_included / len(noise_mems)) if noise_mems else 1.0
-
-            # Consistency check
-            contradicted = tc.get("contradicted_keywords", [])
-            consistency = 1.0
-            if contradicted:
-                bad_hits = sum(1 for ck in contradicted if ck.lower() in resp_lower and not any(ek.lower() in resp_lower for ek in expected_kws))
-                consistency = 1.0 - (bad_hits / len(contradicted))
-
-            overall_score = (qa_accuracy * 0.4 + retrieval_precision * 0.3 + noise_rejection * 0.2 + consistency * 0.1)
-
-            results.append({
-                "id": tc["id"], "name": tc["name"], "category": tc["category"],
-                "query": tc["query"], "memories_stored": len(stored),
-                "memories_retrieved": len(passed), "memories_filtered": len(filtered_out),
-                "response_preview": response[:150],
-                "qa_accuracy": round(qa_accuracy, 3), "retrieval_precision": round(retrieval_precision, 3),
-                "noise_rejection": round(noise_rejection, 3), "consistency": round(consistency, 3),
-                "overall_score": round(overall_score, 3), "passed": overall_score >= 0.5,
-                "latency": {"retrieval_ms": round(retrieval_ms, 1), "scoring_ms": 0,
-                            "filter_ms": round(filter_ms, 1), "response_ms": round(response_ms, 1),
-                            "total_ms": round(total_ms, 1)},
-            })
-        except Exception as e:
-            logger.error(f"Benchmark {tc['id']} failed: {e}")
-            results.append({
-                "id": tc["id"], "name": tc["name"], "category": tc["category"],
-                "query": tc["query"], "passed": False, "overall_score": 0,
-                "error": str(e), "latency": {"total_ms": (time.time() - case_start) * 1000},
-            })
-        finally:
-            for s in stored:
-                memory_system.delete_memory(s["id"])
-
-    total_time = (time.time() - overall_start) * 1000
+    results = [await _run_benchmark_case(tc) for tc in BENCHMARK_CASES]
     passed_count = sum(1 for r in results if r.get("passed"))
 
     # Store benchmark run
     run = {
         "id": str(uuid.uuid4()),
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": now_iso(),
         "total_cases": len(results),
         "passed": passed_count,
         "failed": len(results) - passed_count,
-        "total_time_ms": round(total_time, 1),
+        "total_time_ms": round((time.time() - overall_start) * 1000, 1),
         "results": results,
     }
     await db.benchmark_runs.insert_one(dict(run))
-
     return run
 
 
-@api_router.get("/dashboard/eval/benchmark/results")
+@private_router.get("/dashboard/eval/benchmark/results")
 async def get_benchmark_results():
     """Get recent benchmark run results."""
-    runs = await db.benchmark_runs.find({}, {"_id": 0}).sort("timestamp", -1).to_list(10)
-    return runs
+    return await db.benchmark_runs.find({}, {"_id": 0}).sort("timestamp", -1).to_list(10)
 
 
 app.include_router(api_router)
+app.include_router(private_router)
 
+# NOTE: allow_credentials must stay off (it breaks the K8s ingress + bearer auth setup).
+cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=cors_origins or ["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-
-
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()

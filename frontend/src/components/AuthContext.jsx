@@ -15,6 +15,20 @@ axios.interceptors.request.use((config) => {
     return config;
 });
 
+// When a session expires mid-use, send the user back to sign in instead of
+// leaving every panel silently empty.
+axios.interceptors.response.use(
+    (response) => response,
+    (error) => {
+        const url = error?.config?.url || '';
+        if (error?.response?.status === 401 && !url.includes('/api/auth/') && localStorage.getItem('access_token')) {
+            localStorage.removeItem('access_token');
+            window.location.assign('/login');
+        }
+        return Promise.reject(error);
+    }
+);
+
 export function AuthProvider({ children }) {
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);

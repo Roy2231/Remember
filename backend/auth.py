@@ -1,14 +1,20 @@
 import os
+import asyncio
 import bcrypt
 import jwt
-import secrets
+import logging
 import urllib.request
 import json
 from datetime import datetime, timezone, timedelta
 from fastapi import HTTPException, Request
 from bson import ObjectId
 
+logger = logging.getLogger(__name__)
+
 JWT_ALGORITHM = "HS256"
+# The frontend has no token-refresh flow, so the access token has to outlive a working session.
+ACCESS_TOKEN_MINUTES = int(os.environ.get("ACCESS_TOKEN_MINUTES", "720"))
+GOOGLE_SESSION_URL = "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data"
 
 
 def get_jwt_secret():
@@ -20,13 +26,19 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+    # Accounts created through Google sign-in have no password hash.
+    if not plain or not hashed:
+        return False
+    try:
+        return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+    except ValueError:
+        return False
 
 
 def create_access_token(user_id: str, email: str) -> str:
     payload = {
         "sub": user_id, "email": email,
-        "exp": datetime.now(timezone.utc) + timedelta(minutes=60),
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_MINUTES),
         "type": "access",
     }
     return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
@@ -48,13 +60,21 @@ def set_auth_cookies(response, access_token, refresh_token):
 
 async def validate_google_session(session_id: str):
     """Validate session_id with Emergent Auth and return user data."""
-    url = "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data"
-    req = urllib.request.Request(url, headers={"X-Session-ID": session_id})
-    try:
+    req = urllib.request.Request(GOOGLE_SESSION_URL, headers={"X-Session-ID": session_id})
+
+    def _fetch():
         with urllib.request.urlopen(req, timeout=10) as resp:
             return json.loads(resp.read().decode())
+
+    try:
+        # urllib is blocking, so keep it off the event loop.
+        data = await asyncio.to_thread(_fetch)
     except Exception as e:
-        raise HTTPException(status_code=401, detail=f"Google auth validation failed: {e}")
+        logger.warning(f"Google auth validation failed: {e}")
+        raise HTTPException(status_code=401, detail="Google auth validation failed")
+    if not isinstance(data, dict) or not data.get("email"):
+        raise HTTPException(status_code=401, detail="Google auth validation failed")
+    return data
 
 
 async def get_current_user(request: Request, db):
@@ -96,8 +116,11 @@ async def get_current_user(request: Request, db):
         payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
         if payload.get("type") != "access":
             raise HTTPException(status_code=401, detail="Invalid token type")
-        # Check auth_users by ObjectId (JWT users)
-        user = await db.auth_users.find_one({"_id": ObjectId(payload["sub"])})
+        sub = payload.get("sub") or ""
+        # Check auth_users by ObjectId (JWT users). Google users have a "user_..." id instead.
+        user = None
+        if ObjectId.is_valid(sub):
+            user = await db.auth_users.find_one({"_id": ObjectId(sub)})
         if not user:
             # Also check by user_id (Google OAuth users migrated to JWT)
             user = await db.auth_users.find_one({"user_id": payload["sub"]}, {"_id": 0})
@@ -112,8 +135,14 @@ async def get_current_user(request: Request, db):
 
 
 async def seed_admin(db):
-    admin_email = os.environ.get("ADMIN_EMAIL", "admin@example.com")
-    admin_password = os.environ.get("ADMIN_PASSWORD", "admin123")
+    await db.auth_users.create_index("email", unique=True)
+
+    admin_email = os.environ.get("ADMIN_EMAIL", "admin@example.com").lower().strip()
+    admin_password = os.environ.get("ADMIN_PASSWORD")
+    if not admin_password:
+        # Never fall back to a well-known default password.
+        logger.warning("ADMIN_PASSWORD is not set; skipping admin account seeding")
+        return
     existing = await db.auth_users.find_one({"email": admin_email})
     if existing is None:
         hashed = hash_password(admin_password)
@@ -122,12 +151,16 @@ async def seed_admin(db):
             "name": "Admin", "role": "admin",
             "created_at": datetime.now(timezone.utc).isoformat(),
         })
-    elif not verify_password(admin_password, existing["password_hash"]):
+    elif not verify_password(admin_password, existing.get("password_hash", "")):
         await db.auth_users.update_one({"email": admin_email}, {"$set": {"password_hash": hash_password(admin_password)}})
 
-    await db.auth_users.create_index("email", unique=True)
-
-    with open("/app/memory/test_credentials.md", "w") as f:
-        f.write(f"Admin: {admin_email} / {admin_password}\n")
-        f.write("Auth: POST /api/auth/register, /api/auth/login, /api/auth/logout, GET /api/auth/me\n")
-        f.write("Google OAuth: /api/auth/google/callback?session_id=xxx\n")
+    # The Emergent test agent reads these credentials; only write them inside that environment.
+    creds_dir = "/app/memory"
+    if os.path.isdir(creds_dir):
+        try:
+            with open(os.path.join(creds_dir, "test_credentials.md"), "w") as f:
+                f.write(f"Admin: {admin_email} / {admin_password}\n")
+                f.write("Auth: POST /api/auth/register, /api/auth/login, /api/auth/logout, GET /api/auth/me\n")
+                f.write("Google OAuth: /api/auth/google/callback?session_id=xxx\n")
+        except OSError as e:
+            logger.warning(f"Could not write test credentials file: {e}")
