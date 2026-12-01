@@ -1,7 +1,10 @@
 # Remember — AI Memory System
 
-A memory layer for AI agents, with a developer dashboard for seeing exactly what
-it does. Every chat turn runs through a traced pipeline:
+[![CI](https://github.com/Roy2231/remember/actions/workflows/ci.yml/badge.svg)](https://github.com/Roy2231/remember/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+An open-source memory layer for AI agents, with a developer dashboard for seeing
+exactly what it does. Bring your own LLM, your own data and your own tools. Every chat turn runs through a traced pipeline:
 
 ```
 retrieve candidates → LLM relevance score → threshold filter → respond → extract new memories → store
@@ -18,19 +21,34 @@ use, and user feedback — with weights that depend on the agent's category.
 | **Dashboard** | End users, API keys, agents, score simulator |
 | **Evaluation** | Latency metrics from real traces plus a small LoCoMo-style benchmark |
 | **V1 API** | `X-API-Key` endpoints for storing memories and memory-augmented chat |
-| **Hook** | `memory_hook.py`, a CLI + MCP server that adds memory to tools like Claude Code |
+| **Hook** | `memory_hook.py`, a CLI + MCP server + Claude Code plugin that adds memory to coding tools |
+
+## Make it yours
+
+| | |
+| --- | --- |
+| **Any LLM** | OpenAI, Anthropic, Gemini, local models through Ollama, or any OpenAI-compatible server — chosen with environment variables. [Guide](docs/extending.md#llm-providers) |
+| **Your data** | Import CSV, JSON, JSONL, text or Markdown as memories with one command, or write a connector for your own source. [Guide](docs/extending.md#data-connectors) |
+| **Your tools** | Claude Code plugin, MCP server for Cursor / Windsurf / Cline / others, plain CLI and HTTP API. [Guide](docs/coding-tools.md) |
+| **Plugins** | Add providers and connectors from your own Python package, no fork needed. [Guide](docs/extending.md#packaging-a-plugin) |
 
 ## Layout
 
 ```
 backend/
   server.py            FastAPI routes + the shared memory pipeline
-  memory_system.py     Redis memory store, scoring, LLM calls
+  memory_system.py     Redis memory store, scoring, prompts
+  llm/                 Pluggable LLM providers
+  connectors/          Data-source connectors + import CLI
+  plugins.py           Loads third-party plugins
   auth.py              JWT + Google sign-in
   benchmark_cases.py   Benchmark fixtures
   static/memory_hook.py  Downloadable CLI / MCP server
   tests/               pytest suite (no external services needed)
 frontend/              React + Tailwind + shadcn/ui + React Flow
+integrations/
+  claude-code/         Claude Code plugin (MCP server + hooks)
+docs/                  Extending and integration guides
 ```
 
 ## Running it
@@ -39,23 +57,33 @@ frontend/              React + Tailwind + shadcn/ui + React Flow
 
 ```bash
 cd backend
-pip install -r requirements.txt
+pip install -r requirements-core.txt
+cp .env.example .env        # then fill it in
 uvicorn server:app --reload --port 8001
 ```
 
-Create `backend/.env`:
+Settings in `backend/.env`:
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `MONGO_URL` | yes | MongoDB connection string |
 | `DB_NAME` | yes | Database name |
 | `JWT_SECRET` | yes | Long random string used to sign login tokens |
-| `EMERGENT_LLM_KEY` | yes | Key for the LLM calls |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | one LLM | Hosted model APIs |
+| `OLLAMA_MODELS`, `OLLAMA_BASE_URL` | one LLM | Local models through Ollama |
+| `LLM_BASE_URL`, `LLM_MODELS`, `LLM_API_KEY` | one LLM | Any other OpenAI-compatible server |
+| `REMEMBER_DEFAULT_MODEL`, `REMEMBER_EXTRACTOR_MODEL` | no | Model used when an agent does not choose one, e.g. `ollama:llama3.2` |
+| `REMEMBER_PLUGINS` | no | Comma-separated Python modules to load at startup |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | no | Seeds an admin account at startup. Skipped if no password is set |
 | `REDIS_URL` | no | Defaults to `redis://localhost:6379/0` |
 | `CORS_ORIGINS` | no | Comma-separated allowed origins. Defaults to `*` |
 | `ACCESS_TOKEN_MINUTES` | no | Login lifetime. Defaults to 720 |
 | `DEV_RETURN_RESET_TOKEN` | no | Local development only — see below |
+
+At least one LLM must be configured; [docs/extending.md](docs/extending.md) has
+the details. `requirements.txt` is the larger pinned set used by the
+Emergent-hosted deployment and includes a package that is not on PyPI — use
+`requirements-core.txt` everywhere else.
 
 If Redis is unreachable the app keeps serving: reads return empty and writes
 answer `503`.
@@ -123,9 +151,14 @@ the response.
 - Retrieval is keyword overlap, standing in for a real vector search.
 - Playground sessions, memories and the API-key list are shared between all
   signed-in dashboard users rather than scoped per account.
-- LLM calls go through the `emergentintegrations` package, which is not on PyPI.
-  To run outside Emergent, replace `_make_chat` in `backend/memory_system.py`
-  with your own LLM client.
+- Google sign-in goes through Emergent's hosted auth service, so it only works
+  on an Emergent deployment. Email + password sign-in works everywhere.
+- The memory store is Redis only; it is not yet pluggable.
+
+## Contributing
+
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Please report
+security problems privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

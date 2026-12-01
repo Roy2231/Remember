@@ -1,13 +1,6 @@
-# Extra packages needed only to run the test suite (pytest backend/tests).
+# Runtime packages plus what the test suite needs (pytest backend/tests).
 # The tests stub the LLM and use in-memory Mongo/Redis, so nothing else has to be running.
-fastapi==0.110.1
-httpx
-motor==3.3.1
-pymongo<4.7
-redis>=5
-bcrypt
-PyJWT
-python-dotenv
+-r requirements-core.txt
 pytest
 fakeredis
 mongomock-motor

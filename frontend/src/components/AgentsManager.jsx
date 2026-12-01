@@ -8,14 +8,6 @@ import { Bot, Plus, Trash2, Key, Copy, Check, Activity, ChevronRight, Database, 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 
-const MODELS = [
-    { id: 'claude-sonnet-4.5', label: 'Claude Sonnet 4.5', tag: 'SOTA' },
-    { id: 'gpt-4o-mini', label: 'GPT-4o Mini', tag: 'Fast' },
-    { id: 'gpt-4o', label: 'GPT-4o', tag: '' },
-    { id: 'gpt-5.2', label: 'GPT-5.2', tag: 'Latest' },
-    { id: 'gemini-3-flash', label: 'Gemini 3 Flash', tag: 'Fast' },
-];
-
 const CATEGORIES = [
     { id: 'sales', label: 'Sales', desc: 'High recency weight for deal context' },
     { id: 'customer_chatbot', label: 'Customer Chatbot', desc: 'High feedback weight for quality' },
@@ -37,7 +29,9 @@ export default function AgentsManager() {
     const [newName, setNewName] = useState('');
     const [newDesc, setNewDesc] = useState('');
     const [newCategory, setNewCategory] = useState('general');
-    const [newModel, setNewModel] = useState('claude-sonnet-4.5');
+    // Models come from the server, which only lists what its configured LLM providers can run.
+    const [models, setModels] = useState([]);
+    const [newModel, setNewModel] = useState('');
     const [customCategory, setCustomCategory] = useState('');
     const [copiedKey, setCopiedKey] = useState(null);
     const [selectedAgent, setSelectedAgent] = useState(null);
@@ -49,6 +43,14 @@ export default function AgentsManager() {
 
     useEffect(() => { fetchAgents(); }, [fetchAgents]);
 
+    useEffect(() => {
+        axios.get(`${API}/models`).then(res => {
+            setModels(res.data);
+            const preferred = res.data.find(m => m.default) || res.data[0];
+            setNewModel(current => current || (preferred ? preferred.id : ''));
+        }).catch(e => console.error(e));
+    }, []);
+
     const fetchAgentDetail = useCallback(async (id) => {
         try { const res = await axios.get(`${API}/agents/${id}`); setAgentDetail(res.data); } catch (e) { console.error(e); }
     }, []);
@@ -59,8 +61,8 @@ export default function AgentsManager() {
         if (!newName.trim()) return;
         const category = newCategory === 'custom' && customCategory.trim() ? customCategory.trim().toLowerCase().replace(/\s+/g, '_') : newCategory;
         try {
-            await axios.post(`${API}/agents`, { name: newName.trim(), description: newDesc.trim(), category, extractor_model: newModel });
-            setNewName(''); setNewDesc(''); setNewCategory('general'); setNewModel('claude-sonnet-4.5'); setCustomCategory('');
+            await axios.post(`${API}/agents`, { name: newName.trim(), description: newDesc.trim(), category, extractor_model: newModel || undefined });
+            setNewName(''); setNewDesc(''); setNewCategory('general'); setCustomCategory('');
             fetchAgents();
         } catch (e) { console.error(e); }
     };
@@ -108,12 +110,13 @@ export default function AgentsManager() {
                     {/* Extractor Model */}
                     <p className="text-[8px] font-mono uppercase tracking-[0.15em] text-zinc-600 mt-2 mb-1">Extractor Model</p>
                     <div className="flex flex-wrap gap-1 mb-3">
-                        {MODELS.map(m => (
+                        {models.length === 0 && <span className="text-[10px] text-zinc-600">No LLM provider configured on the server</span>}
+                        {models.map(m => (
                             <button key={m.id} onClick={() => setNewModel(m.id)}
                                 className={`text-[10px] px-2 py-1 border rounded-sm font-mono transition-colors flex items-center gap-1 ${newModel === m.id ? 'border-yellow-400 text-yellow-400 bg-yellow-400/10' : 'border-zinc-800 text-zinc-500 hover:border-zinc-600'}`}
                                 data-testid={`model-${m.id}`}>
                                 {m.label}
-                                {m.tag && <span className={`text-[7px] px-1 py-0 rounded-sm ${m.tag === 'SOTA' ? 'bg-yellow-400/20 text-yellow-400' : 'bg-zinc-800 text-zinc-600'}`}>{m.tag}</span>}
+                                {m.default && <span className="text-[7px] px-1 py-0 rounded-sm bg-zinc-800 text-zinc-600">Default</span>}
                             </button>
                         ))}
                     </div>
@@ -197,7 +200,7 @@ export default function AgentsManager() {
                                 <p className="text-[8px] font-mono uppercase tracking-[0.15em] text-zinc-600 mb-2">Extractor Model</p>
                                 <div className="flex items-center gap-2 bg-zinc-950 border border-zinc-800 px-3 py-2">
                                     <Cpu size={11} className="text-yellow-400 shrink-0" />
-                                    <span className="text-xs font-mono text-zinc-300">{agentDetail.extractor_model || 'claude-sonnet-4.5'}</span>
+                                    <span className="text-xs font-mono text-zinc-300">{agentDetail.extractor_model || 'default'}</span>
                                     <Badge variant="outline" className="text-[7px] px-1 py-0 rounded-sm border-yellow-400/30 text-yellow-400 ml-auto">SOTA</Badge>
                                 </div>
                             </div>

@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "remember": {
+      "command": "python3",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/memory_hook.py", "serve"],
+      "env": {
+        "MEMORY_API_URL": "${MEMORY_API_URL:-}",
+        "MEMORY_API_KEY": "${MEMORY_API_KEY:-}",
+        "MEMORY_USER_ID": "${MEMORY_USER_ID:-default}"
+      }
+    }
+  }
+}

@@ -91,6 +91,7 @@ frontend/node_modules/.cache/default-development/12.pack
 # Environment and credential files
 .env
 .env.*
+!.env.example
 *.env
 credentials.json
 *.pem

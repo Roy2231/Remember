@@ -9,21 +9,10 @@ import asyncio
 import redis
 import logging
 from datetime import datetime, timezone
-from emergentintegrations.llm.chat import LlmChat, UserMessage
+
+import llm
 
 logger = logging.getLogger(__name__)
-
-AVAILABLE_MODELS = {
-    "gpt-4o-mini": {"provider": "openai", "model": "gpt-4o-mini", "label": "GPT-4o Mini"},
-    "gpt-4o": {"provider": "openai", "model": "gpt-4o", "label": "GPT-4o"},
-    "gpt-5.2": {"provider": "openai", "model": "gpt-5.2", "label": "GPT-5.2"},
-    "claude-sonnet-4.5": {"provider": "anthropic", "model": "claude-sonnet-4-5-20250929", "label": "Claude Sonnet 4.5"},
-    "claude-sonnet-4": {"provider": "anthropic", "model": "claude-4-sonnet-20250514", "label": "Claude Sonnet 4"},
-    "gemini-3-flash": {"provider": "gemini", "model": "gemini-3-flash-preview", "label": "Gemini 3 Flash"},
-}
-
-DEFAULT_MODEL = "gpt-4o-mini"
-DEFAULT_EXTRACTOR_MODEL = "claude-sonnet-4.5"
 
 DEFAULT_THRESHOLD = 0.42
 DEFAULT_WEIGHTS = {
@@ -82,23 +71,15 @@ class MemorySystem:
                 redis_url, decode_responses=True,
                 socket_connect_timeout=0.3, socket_timeout=0.3, retry_on_timeout=False,
             )
-        self.api_key = os.environ.get('EMERGENT_LLM_KEY')
         # Cache redis health for short intervals to avoid per-call latency when redis is down
         self._redis_health_cache = {"ok": None, "checked_at": 0.0}
         self._redis_health_ttl = 15.0  # seconds
 
     # ── LLM helpers ────────────────────────────────────────────────
 
-    def _make_chat(self, session_prefix, system_message, model=None):
-        """Create LlmChat with the specified model or default."""
-        model_key = model or DEFAULT_MODEL
-        model_cfg = AVAILABLE_MODELS.get(model_key, AVAILABLE_MODELS[DEFAULT_MODEL])
-        chat = LlmChat(
-            api_key=self.api_key,
-            session_id=f"{session_prefix}-{uuid.uuid4()}",
-            system_message=system_message
-        ).with_model(model_cfg["provider"], model_cfg["model"])
-        return chat
+    async def _complete(self, purpose, system, prompt, model=None):
+        """Single seam for every LLM call; routed through the pluggable ``llm`` layer."""
+        return await llm.complete(system=system, prompt=prompt, model=model, purpose=purpose)
 
     # ── Redis health ───────────────────────────────────────────────
 
@@ -235,12 +216,11 @@ class MemorySystem:
     async def _score_one(self, query, mem, model, semaphore):
         async with semaphore:
             try:
-                scorer = self._make_chat("scorer",
+                resp = await self._complete(
+                    "scorer",
                     "You are a relevance scorer. Given a user query and a memory, rate the relevance from 0.0 to 1.0. Respond with ONLY a valid JSON object like: {\"score\": 0.75, \"reason\": \"brief reason\"}",
+                    f"Query: \"{query}\"\nMemory: \"{mem['text']}\"\n\nRate relevance:",
                     model=model)
-                resp = await scorer.send_message(
-                    UserMessage(text=f"Query: \"{query}\"\nMemory: \"{mem['text']}\"\n\nRate relevance:")
-                )
                 result = _parse_llm_json(resp)
                 mem['relevance'] = _clamp01(result.get('score', 0.5))
                 mem['relevance_reason'] = str(result.get('reason', ''))
@@ -313,18 +293,15 @@ class MemorySystem:
             "mention 'memories' unless asked. Keep responses concise and helpful."
         )
 
-        chat = self._make_chat("chat", "\n\n".join(sections), model=model)
-        return await chat.send_message(UserMessage(text=query))
+        return await self._complete("chat", "\n\n".join(sections), query, model=model)
 
     async def extract_memories(self, query, response, model=None):
         try:
-            extractor = self._make_chat("extractor",
+            resp = await self._complete(
+                "extractor",
                 "You are an expert memory extraction system. Analyze conversations and extract key facts, preferences, goals, relationships, and important context that should be remembered for future interactions. Return ONLY a JSON array of strings. Each string is a distinct, specific memory. If nothing worth remembering, return []. Be thorough — capture nuanced preferences and implicit information.",
-                model=model or DEFAULT_EXTRACTOR_MODEL)
-
-            resp = await extractor.send_message(
-                UserMessage(text=f"User: {query}\nAssistant: {response}\n\nExtract all memorable facts as JSON array:")
-            )
+                f"User: {query}\nAssistant: {response}\n\nExtract all memorable facts as JSON array:",
+                model=model or llm.default_extractor_model())
             result = _parse_llm_json(resp)
             if isinstance(result, list):
                 return [m.strip() for m in result if isinstance(m, str) and m.strip()]

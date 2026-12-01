@@ -22,7 +22,6 @@ os.environ.update({
     "JWT_SECRET": "test-secret-test-secret-test-secret-123",
     "ADMIN_EMAIL": "admin@example.com",
     "ADMIN_PASSWORD": "admin-test-password",
-    "EMERGENT_LLM_KEY": "test-key",
 })
 os.environ.pop("DEV_RETURN_RESET_TOKEN", None)
 
@@ -55,35 +54,27 @@ class FakeLLM:
 fake_llm = FakeLLM()
 
 
-class _UserMessage:
-    def __init__(self, text):
-        self.text = text
+import llm  # noqa: E402
+
+# Start from a clean slate: no real provider may be picked up from the developer's env.
+for _var in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "EMERGENT_LLM_KEY",
+             "OLLAMA_BASE_URL", "OLLAMA_MODELS", "LLM_BASE_URL", "LLM_MODELS", "LLM_API_KEY",
+             "REMEMBER_MODELS", "REMEMBER_DEFAULT_MODEL", "REMEMBER_EXTRACTOR_MODEL", "REMEMBER_PLUGINS"):
+    os.environ.pop(_var, None)
 
 
-class _LlmChat:
-    def __init__(self, api_key=None, session_id="", system_message=""):
-        self.kind = session_id.split("-", 1)[0]
-        self.system_message = system_message
+class FakeProvider(llm.LLMProvider):
+    """Stands in for a hosted vendor; every call is answered by ``fake_llm``."""
 
-    def with_model(self, provider, model):
-        self.provider, self.model = provider, model
-        return self
+    def __init__(self, name):
+        self.name = name
 
-    async def send_message(self, message):
-        return fake_llm.respond(self.kind, self.system_message, message.text)
+    async def complete(self, *, model, system, prompt, purpose="chat"):
+        return fake_llm.respond(purpose, system, prompt)
 
 
-# Stub the private `emergentintegrations` package before the app imports it.
-_pkg = types.ModuleType("emergentintegrations")
-_llm = types.ModuleType("emergentintegrations.llm")
-_chat = types.ModuleType("emergentintegrations.llm.chat")
-_chat.LlmChat = _LlmChat
-_chat.UserMessage = _UserMessage
-sys.modules.update({
-    "emergentintegrations": _pkg,
-    "emergentintegrations.llm": _llm,
-    "emergentintegrations.llm.chat": _chat,
-})
+for _vendor in ("openai", "anthropic", "gemini"):
+    llm.register_provider(FakeProvider(_vendor))
 
 import fakeredis  # noqa: E402
 import motor.motor_asyncio  # noqa: E402

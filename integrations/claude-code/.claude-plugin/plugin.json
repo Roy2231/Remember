@@ -1,0 +1,10 @@
+{
+  "name": "remember",
+  "version": "1.1.0",
+  "description": "Persistent memory for Claude Code, backed by your own Remember server: relevant memories are added to each prompt, and new facts are captured when a turn ends.",
+  "author": { "name": "Manas Ranjan Bissoyi" },
+  "homepage": "https://github.com/Roy2231/remember",
+  "repository": "https://github.com/Roy2231/remember",
+  "license": "MIT",
+  "keywords": ["memory", "mcp", "context"]
+}

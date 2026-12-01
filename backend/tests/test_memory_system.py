@@ -89,24 +89,22 @@ def test_feedback_recomputes_final_score(memory):
 def test_scoring_runs_concurrently_and_survives_failures(memory, llm):
     in_flight = peak = 0
 
-    class SlowChat:
-        def __init__(self, fail):
-            self.fail = fail
+    calls = iter(range(100))
 
-        async def send_message(self, message):
-            nonlocal in_flight, peak
-            in_flight += 1
-            peak = max(peak, in_flight)
-            await asyncio.sleep(0.01)
-            in_flight -= 1
-            if self.fail:
-                raise RuntimeError("LLM down")
-            return '{"score": 0.8, "reason": "ok"}'
+    async def slow_complete(purpose, system, prompt, model=None):
+        nonlocal in_flight, peak
+        # The first call fails, to prove a single bad reply does not sink the batch.
+        fail = next(calls) == 0
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.01)
+        in_flight -= 1
+        if fail:
+            raise RuntimeError("LLM down")
+        return '{"score": 0.8, "reason": "ok"}'
 
     mems = [{"id": str(i), "text": f"memory {i}", "relevance": 0.3} for i in range(8)]
-    # The first call fails, to prove a single bad reply does not sink the batch.
-    calls = iter(range(100))
-    memory._make_chat = lambda prefix, system, model=None: SlowChat(fail=next(calls) == 0)
+    memory._complete = slow_complete
 
     scored = run(memory.score_relevance("query", mems))
 

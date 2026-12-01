@@ -20,10 +20,9 @@ from typing import Optional, List
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-from memory_system import (  # noqa: E402  (must load after .env)
-    MemorySystem, MemoryStoreUnavailable, AVAILABLE_MODELS,
-    DEFAULT_EXTRACTOR_MODEL, DEFAULT_THRESHOLD,
-)
+import llm  # noqa: E402  (must load after .env)
+from plugins import load_plugins  # noqa: E402
+from memory_system import MemorySystem, MemoryStoreUnavailable, DEFAULT_THRESHOLD  # noqa: E402
 from auth import (  # noqa: E402
     hash_password, verify_password, create_access_token, create_refresh_token,
     set_auth_cookies, get_current_user, seed_admin, validate_google_session,
@@ -41,6 +40,7 @@ client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
 memory_system = MemorySystem()
+load_plugins()
 
 MIN_PASSWORD_LENGTH = 6
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -117,7 +117,7 @@ class AgentCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = Field(default="", max_length=1000)
     category: str = "general"
-    extractor_model: str = DEFAULT_EXTRACTOR_MODEL
+    extractor_model: Optional[str] = Field(default=None, max_length=200)
 
 
 AGENT_CATEGORY_DEFAULTS = {
@@ -136,8 +136,9 @@ async def root():
 
 @api_router.get("/models")
 async def list_models():
-    """List available extractor/scorer models."""
-    return [{"id": k, **v} for k, v in AVAILABLE_MODELS.items()]
+    """List the models that are usable with the providers configured on this server."""
+    default = llm.default_extractor_model()
+    return [{"id": k, **v, "default": k == default} for k, v in llm.available_models().items()]
 
 
 # ── Auth Endpoints ─────────────────────────────────────────────────
@@ -322,8 +323,9 @@ async def reset_password(request: ResetPasswordRequest):
 
 @api_router.post("/agents")
 async def create_agent(req: AgentCreate, user: dict = Depends(require_user)):
-    if req.extractor_model not in AVAILABLE_MODELS:
-        raise HTTPException(status_code=400, detail=f"Unknown model '{req.extractor_model}'")
+    extractor_model = req.extractor_model or llm.default_extractor_model()
+    if not llm.is_known_model(extractor_model):
+        raise HTTPException(status_code=400, detail=f"Unknown model '{extractor_model}'")
     raw_key = "ak_" + secrets.token_hex(20)
     category = req.category if req.category in AGENT_CATEGORY_DEFAULTS else "general"
     agent = {
@@ -332,7 +334,7 @@ async def create_agent(req: AgentCreate, user: dict = Depends(require_user)):
         "description": req.description,
         "category": category,
         "scoring_weights": dict(AGENT_CATEGORY_DEFAULTS[category]),
-        "extractor_model": req.extractor_model,
+        "extractor_model": extractor_model,
         "owner_id": user["id"],
         "api_key": raw_key,
         "memory_count": 0,
@@ -498,7 +500,7 @@ async def run_memory_pipeline(message, session_id, *, user_id=None, agent_id=Non
     trace.add("memory_extraction", "Memory Extraction", "extraction", {
         "extracted_count": len(extracted),
         "memories": extracted,
-        "model": model or DEFAULT_EXTRACTOR_MODEL,
+        "model": model or llm.default_extractor_model(),
     })
 
     # Memory storage

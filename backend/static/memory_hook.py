@@ -2,12 +2,17 @@
 """
 Memory Hook — CLI & MCP Server for AI Memory Integration
 
-Adds persistent memory to any AI agent (Claude Code, Emergent, etc.)
-by intercepting conversations and injecting relevant context.
+Adds persistent memory to any AI coding tool or agent (Claude Code, Cursor,
+Windsurf, Cline, Codex CLI, ...) by injecting relevant context and capturing
+new facts. Standard library only — no dependencies to install.
 
 Usage:
-    # As MCP server (for Claude Code)
+    # As MCP server (any MCP-capable tool)
     python memory_hook.py serve
+
+    # As Claude Code hooks (read the hook payload on stdin; never block the session)
+    python memory_hook.py hook-prompt     # UserPromptSubmit: inject relevant memories
+    python memory_hook.py hook-stop       # Stop: extract memories from the finished turn
 
     # CLI commands
     python memory_hook.py context "What should I work on today?"
@@ -20,15 +25,17 @@ Configuration (environment variables):
     MEMORY_API_KEY    — Your API key from the dashboard (required)
     MEMORY_USER_ID    — Default user identifier (required)
 
-Claude Code setup (~/.claude/mcp_servers.json):
+MCP setup (the JSON shape most tools use):
     {
-        "memory-hook": {
-            "command": "python3",
-            "args": ["/path/to/memory_hook.py", "serve"],
-            "env": {
-                "MEMORY_API_URL": "https://your-app.example.com",
-                "MEMORY_API_KEY": "mk_live_...",
-                "MEMORY_USER_ID": "my_project"
+        "mcpServers": {
+            "remember": {
+                "command": "python3",
+                "args": ["/path/to/memory_hook.py", "serve"],
+                "env": {
+                    "MEMORY_API_URL": "https://your-app.example.com",
+                    "MEMORY_API_KEY": "mk_live_...",
+                    "MEMORY_USER_ID": "my_project"
+                }
             }
         }
     }
@@ -48,8 +55,14 @@ API_KEY = os.environ.get("MEMORY_API_KEY", "")
 USER_ID = os.environ.get("MEMORY_USER_ID", "default")
 
 
-def api_request(method, path, body=None):
-    """Make an API request to the Memory System."""
+class ApiError(Exception):
+    pass
+
+
+def api_request(method, path, body=None, timeout=30):
+    """Make an API request to the Memory System. Raises ApiError on failure."""
+    if not API_URL or not API_KEY:
+        raise ApiError("MEMORY_API_URL and MEMORY_API_KEY must be set")
     url = f"{API_URL}/api{path}"
     data = json.dumps(body).encode() if body else None
     headers = {
@@ -58,15 +71,12 @@ def api_request(method, path, body=None):
     }
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode())
     except urllib.error.HTTPError as e:
-        err = e.read().decode()
-        print(f"API Error ({e.code}): {err}", file=sys.stderr)
-        sys.exit(1)
+        raise ApiError(f"API error ({e.code}): {e.read().decode()[:500]}")
     except Exception as e:
-        print(f"Connection error: {e}", file=sys.stderr)
-        sys.exit(1)
+        raise ApiError(f"Connection error: {e}")
 
 
 # ── CLI Commands ───────────────────────────────────────────────────
@@ -218,37 +228,50 @@ def handle_mcp_tool_call(name, arguments):
 
 
 def run_mcp_server():
-    """Run as MCP server over stdio (JSON-RPC 2.0)."""
+    """Run as MCP server over stdio (JSON-RPC 2.0).
+
+    MCP's stdio transport is one JSON message per line. Older clients framed
+    messages with Content-Length headers, so that is accepted too and answered
+    in kind.
+    """
     if not API_URL or not API_KEY:
-        print("Error: MEMORY_API_URL and MEMORY_API_KEY must be set", file=sys.stderr)
-        sys.exit(1)
+        # Stay up so the tool can report the problem instead of failing to connect.
+        print("Warning: MEMORY_API_URL / MEMORY_API_KEY not set; tool calls will fail", file=sys.stderr)
 
     print(f"Memory Hook MCP server starting (user: {USER_ID})", file=sys.stderr)
+    stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
+    framed = False
 
     def read_message():
-        """Read a JSON-RPC message from stdin."""
-        headers = {}
+        """Read the next JSON-RPC message from stdin; None at end of input."""
+        nonlocal framed
         while True:
-            line = sys.stdin.readline()
+            line = stdin.readline()
             if not line:
                 return None
-            line = line.strip()
-            if line == "":
-                break
-            if ": " in line:
-                k, v = line.split(": ", 1)
-                headers[k] = v
-        length = int(headers.get("Content-Length", 0))
-        if length == 0:
-            return None
-        body = sys.stdin.read(length)
-        return json.loads(body)
+            text = line.decode("utf-8").strip()
+            if not text:
+                continue
+            if text.startswith("{") or text.startswith("["):
+                try:
+                    return json.loads(text)
+                except ValueError:
+                    continue
+            if text.lower().startswith("content-length:"):
+                framed = True
+                length = int(text.split(":", 1)[1])
+                while stdin.readline().strip():  # skip remaining headers
+                    pass
+                return json.loads(stdin.read(length).decode("utf-8"))
 
     def send_message(msg):
-        """Send a JSON-RPC message to stdout."""
-        body = json.dumps(msg)
-        sys.stdout.write(f"Content-Length: {len(body)}\r\n\r\n{body}")
-        sys.stdout.flush()
+        """Send a JSON-RPC message to stdout, in the framing the client uses."""
+        body = json.dumps(msg).encode("utf-8")
+        if framed:
+            stdout.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        else:
+            stdout.write(body + b"\n")
+        stdout.flush()
 
     def make_response(req_id, result):
         return {"jsonrpc": "2.0", "id": req_id, "result": result}
@@ -261,21 +284,23 @@ def run_mcp_server():
         if msg is None:
             break
 
+        if not isinstance(msg, dict):
+            continue
         method = msg.get("method", "")
         req_id = msg.get("id")
-        params = msg.get("params", {})
+        params = msg.get("params") or {}
 
         if method == "initialize":
             send_message(make_response(req_id, {
-                "protocolVersion": "2024-11-05",
+                "protocolVersion": params.get("protocolVersion") or "2024-11-05",
                 "capabilities": {"tools": {}},
                 "serverInfo": {
                     "name": "memory-hook",
-                    "version": "1.0.0",
+                    "version": "1.1.0",
                 },
             }))
 
-        elif method == "notifications/initialized":
+        elif method.startswith("notifications/"):
             pass  # No response needed for notifications
 
         elif method == "tools/list":
@@ -300,6 +325,76 @@ def run_mcp_server():
             send_message(make_error(req_id, -32601, f"Method not found: {method}"))
 
 
+# ── Claude Code hooks ──────────────────────────────────────────────
+#
+# Hooks must never break or stall the coding session: every failure is
+# swallowed and the process exits 0.
+
+def _block_text(content):
+    """Text of a transcript message's content (a string or a list of blocks)."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") for b in content
+                         if isinstance(b, dict) and b.get("type") == "text")
+    return ""
+
+
+def last_turn_from_transcript(path):
+    """(last user prompt, assistant text that followed it) from a Claude Code transcript."""
+    message, response = "", []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict) or entry.get("isSidechain"):
+                continue
+            text = _block_text((entry.get("message") or {}).get("content")).strip()
+            if not text:
+                continue  # tool calls / tool results carry no text
+            if entry.get("type") == "user" and not entry.get("isMeta"):
+                message, response = text, []
+            elif entry.get("type") == "assistant":
+                response.append(text)
+    return message, "\n".join(response)
+
+
+def run_hook_prompt(payload):
+    """UserPromptSubmit: print relevant memories; Claude Code adds stdout to the context."""
+    prompt = (payload.get("prompt") or "").strip()
+    if not prompt or prompt.startswith("/"):
+        return
+    result = api_request("POST", "/v1/hook/context", {
+        "user_id": USER_ID, "message": prompt[:8000], "max_memories": 10,
+    }, timeout=10)
+    if result.get("context"):
+        print(result["context"])
+
+
+def run_hook_stop(payload):
+    """Stop: send the finished turn for memory extraction."""
+    if payload.get("stop_hook_active") or not payload.get("transcript_path"):
+        return
+    message, response = last_turn_from_transcript(payload["transcript_path"])
+    if not message or not response or message.startswith("/"):
+        return
+    api_request("POST", "/v1/hook/process", {
+        "user_id": USER_ID, "message": message[:8000], "response": response[:32000],
+    }, timeout=25)
+
+
+def run_hook(handler):
+    try:
+        if API_URL and API_KEY:
+            handler(json.loads(sys.stdin.read() or "{}"))
+    except Exception as e:
+        if os.environ.get("MEMORY_HOOK_DEBUG"):
+            print(f"memory hook: {e}", file=sys.stderr)
+    sys.exit(0)
+
+
 # ── Main ───────────────────────────────────────────────────────────
 
 def main():
@@ -311,7 +406,9 @@ def main():
     sub = parser.add_subparsers(dest="command")
 
     # serve
-    sub.add_parser("serve", help="Run as MCP server (for Claude Code)")
+    sub.add_parser("serve", help="Run as MCP server")
+    sub.add_parser("hook-prompt", help="Claude Code UserPromptSubmit hook (payload on stdin)")
+    sub.add_parser("hook-stop", help="Claude Code Stop hook (payload on stdin)")
 
     # context
     ctx_p = sub.add_parser("context", help="Get memory-augmented system prompt")
@@ -333,25 +430,26 @@ def main():
 
     args = parser.parse_args()
 
-    if not API_URL:
-        print("Error: Set MEMORY_API_URL environment variable", file=sys.stderr)
-        sys.exit(1)
-    if not API_KEY and args.command != "serve":
-        print("Error: Set MEMORY_API_KEY environment variable", file=sys.stderr)
-        sys.exit(1)
-
+    if args.command == "hook-prompt":
+        run_hook(run_hook_prompt)
+    if args.command == "hook-stop":
+        run_hook(run_hook_stop)
     if args.command == "serve":
         run_mcp_server()
-    elif args.command == "context":
-        cmd_context(args)
-    elif args.command == "remember":
-        cmd_remember(args)
-    elif args.command == "recall":
-        cmd_recall(args)
-    elif args.command == "process":
-        cmd_process(args)
-    else:
+        return
+    if not args.command:
         parser.print_help()
+        return
+    if not API_URL or not API_KEY:
+        print("Error: set MEMORY_API_URL and MEMORY_API_KEY", file=sys.stderr)
+        sys.exit(1)
+
+    commands = {"context": cmd_context, "remember": cmd_remember, "recall": cmd_recall, "process": cmd_process}
+    try:
+        commands[args.command](args)
+    except ApiError as e:
+        print(e, file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
