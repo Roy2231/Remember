@@ -15,9 +15,7 @@ form ``"<provider>:<model>"`` such as ``"ollama:llama3.2"``.
 import os
 
 from .base import LLMError, LLMProvider
-from .http_providers import (
-    AnthropicProvider, EmergentProvider, GeminiProvider, OpenAICompatibleProvider,
-)
+from .http_providers import AnthropicProvider, GeminiProvider, OpenAICompatibleProvider
 
 __all__ = [
     "LLMError", "LLMProvider", "register_provider", "get_provider", "providers",
@@ -31,8 +29,7 @@ CATALOG = {
     "gpt-4o": {"provider": "openai", "model": "gpt-4o", "label": "GPT-4o"},
     "gpt-5.2": {"provider": "openai", "model": "gpt-5.2", "label": "GPT-5.2"},
     "claude-sonnet-4.5": {"provider": "anthropic", "model": "claude-sonnet-4-5-20250929", "label": "Claude Sonnet 4.5"},
-    "claude-sonnet-4": {"provider": "anthropic", "model": "claude-sonnet-4-20250514",
-                        "emergent_model": "claude-4-sonnet-20250514", "label": "Claude Sonnet 4"},
+    "claude-sonnet-4": {"provider": "anthropic", "model": "claude-sonnet-4-20250514", "label": "Claude Sonnet 4"},
     "gemini-3-flash": {"provider": "gemini", "model": "gemini-3-flash-preview", "label": "Gemini 3 Flash"},
 }
 
@@ -63,15 +60,11 @@ def _usable(name):
     return bool(p and p.is_configured())
 
 
-def _via_emergent(vendor):
-    return vendor in EmergentProvider.VENDORS and not _usable(vendor) and _usable("emergent")
-
-
 def available_models():
     """{model_id: {"provider", "model", "label"}} for everything that can be called right now."""
     models = {}
     for key, cfg in CATALOG.items():
-        if _usable(cfg["provider"]) or _via_emergent(cfg["provider"]):
+        if _usable(cfg["provider"]):
             models[key] = {k: cfg[k] for k in ("provider", "model", "label")}
     for name, provider in _providers.items():
         if not provider.is_configured():
@@ -125,11 +118,8 @@ def resolve(model_id=None):
             continue
         cfg = CATALOG.get(candidate)
         if cfg:
-            vendor = cfg["provider"]
-            if _usable(vendor):
-                return _providers[vendor], cfg["model"]
-            if _via_emergent(vendor):
-                return _providers["emergent"], f"{vendor}/{cfg.get('emergent_model', cfg['model'])}"
+            if _usable(cfg["provider"]):
+                return _providers[cfg["provider"]], cfg["model"]
             continue
         name, _, model = candidate.partition(":")
         if model and _usable(name):
@@ -156,4 +146,3 @@ register_provider(OpenAICompatibleProvider(
     default_base_url="http://localhost:11434/v1"))
 register_provider(OpenAICompatibleProvider(
     "custom", key_env="LLM_API_KEY", base_url_env="LLM_BASE_URL", models_env="LLM_MODELS"))
-register_provider(EmergentProvider())

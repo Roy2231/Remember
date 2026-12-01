@@ -1,86 +1,99 @@
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-body {
-    margin: 0;
-    font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
+/* Design tokens. Colours are space-separated RGB so Tailwind can apply opacity. */
+:root {
+    --bg: 247 246 243;
+    --surface: 255 255 255;
+    --sunken: 240 238 233;
+    --line: 226 223 216;
+    --ink: 28 27 25;
+    --muted: 96 93 87;
+    --faint: 146 142 134;
+    --accent: 20 112 95;
+    --accent-fg: 255 255 255;
+    --accent-soft: 223 240 235;
+    --ok: 22 128 72;
+    --warn: 176 108 8;
+    --bad: 190 50 44;
+    /* The four signals that make up a memory's score. Used everywhere a score is shown. */
+    --sig-relevance: 37 99 196;
+    --sig-recency: 201 122 12;
+    --sig-frequency: 124 77 196;
+    --sig-feedback: 200 68 110;
+    color-scheme: light;
 }
 
-code {
-    font-family: 'JetBrains Mono', monospace;
-}
-
-@layer base {
-    :root {
-        --background: 0 0% 0%;
-        --foreground: 240 5% 96%;
-        --card: 240 6% 4%;
-        --card-foreground: 240 5% 96%;
-        --popover: 240 6% 4%;
-        --popover-foreground: 240 5% 96%;
-        --primary: 48 96% 53%;
-        --primary-foreground: 0 0% 0%;
-        --secondary: 240 4% 16%;
-        --secondary-foreground: 240 5% 96%;
-        --muted: 240 4% 16%;
-        --muted-foreground: 240 4% 64%;
-        --accent: 240 4% 16%;
-        --accent-foreground: 240 5% 96%;
-        --destructive: 4 90% 58%;
-        --destructive-foreground: 0 0% 98%;
-        --border: 240 4% 16%;
-        --input: 240 4% 16%;
-        --ring: 48 96% 53%;
-        --chart-1: 48 96% 53%;
-        --chart-2: 142 71% 45%;
-        --chart-3: 4 90% 58%;
-        --chart-4: 217 91% 60%;
-        --chart-5: 262 83% 58%;
-        --radius: 0.125rem;
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+        --bg: 17 18 16;
+        --surface: 25 27 24;
+        --sunken: 12 13 11;
+        --line: 46 49 44;
+        --ink: 236 235 230;
+        --muted: 166 164 156;
+        --faint: 112 111 104;
+        --accent: 95 208 181;
+        --accent-fg: 9 32 27;
+        --accent-soft: 24 52 46;
+        --ok: 96 200 138;
+        --warn: 232 174 82;
+        --bad: 240 120 110;
+        --sig-relevance: 110 165 245;
+        --sig-recency: 236 172 72;
+        --sig-frequency: 176 140 240;
+        --sig-feedback: 240 128 164;
+        color-scheme: dark;
     }
 }
 
+:root[data-theme='dark'] {
+    --bg: 17 18 16;
+    --surface: 25 27 24;
+    --sunken: 12 13 11;
+    --line: 46 49 44;
+    --ink: 236 235 230;
+    --muted: 166 164 156;
+    --faint: 112 111 104;
+    --accent: 95 208 181;
+    --accent-fg: 9 32 27;
+    --accent-soft: 24 52 46;
+    --ok: 96 200 138;
+    --warn: 232 174 82;
+    --bad: 240 120 110;
+    --sig-relevance: 110 165 245;
+    --sig-recency: 236 172 72;
+    --sig-frequency: 176 140 240;
+    --sig-feedback: 240 128 164;
+    color-scheme: dark;
+}
+
 @layer base {
-    * {
-        @apply border-border;
-    }
+    html { font-size: 15px; }
     body {
-        @apply bg-background text-foreground;
+        @apply bg-bg text-ink font-sans antialiased;
+        margin: 0;
+        min-height: 100vh;
     }
+    ::selection { background: rgb(var(--accent) / 0.25); }
+    :focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: 2px; border-radius: 4px; }
+    code, kbd, pre { @apply font-mono; }
+    h1, h2, h3 { text-wrap: balance; }
 }
 
-.font-heading {
-    font-family: 'IBM Plex Sans', sans-serif;
-    font-weight: 500;
+@layer components {
+    .num { @apply font-mono tabular-nums; }
+    .label { @apply text-xs font-medium uppercase tracking-wider text-faint; }
+
+    /* Native range input, themed. */
+    .range { @apply h-1.5 w-full cursor-pointer appearance-none rounded-full bg-line; accent-color: rgb(var(--accent)); }
+    .range::-webkit-slider-thumb {
+        @apply h-4 w-4 appearance-none rounded-full border-2 border-surface bg-accent shadow;
+    }
+    .range::-moz-range-thumb { @apply h-4 w-4 rounded-full border-2 border-surface bg-accent shadow; }
 }
 
-.font-mono {
-    font-family: 'JetBrains Mono', monospace;
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
-
-/* Custom scrollbar */
-::-webkit-scrollbar { width: 4px; height: 4px; }
-::-webkit-scrollbar-track { background: #000; }
-::-webkit-scrollbar-thumb { background: #27272a; border-radius: 0; }
-::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
-
-/* React Flow overrides — Remember theme */
-.react-flow__background { background-color: #000 !important; }
-.react-flow__minimap { background-color: #09090b !important; }
-.react-flow__controls {
-    background: #09090b !important;
-    border: 1px solid #27272a !important;
-    border-radius: 0 !important;
-}
-.react-flow__controls-button {
-    background: transparent !important;
-    border-bottom-color: #27272a !important;
-    fill: #71717a !important;
-    border-radius: 0 !important;
-}
-.react-flow__controls-button:hover { background: #18181b !important; }

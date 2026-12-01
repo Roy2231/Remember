@@ -115,7 +115,7 @@ def test_playground_chat_full_pipeline(client, auth, llm):
 
     trace = client.get(f"/api/execution/{second['execution_id']}", headers=auth).json()
     assert [n["id"] for n in trace["nodes"]] == [
-        "user_input", "pinecone_retrieval", "relevance_scorer", "threshold_filter",
+        "user_input", "memory_retrieval", "relevance_scorer", "threshold_filter",
         "final_response", "memory_extraction", "memory_storage"]
 
     sessions = client.get("/api/sessions", headers=auth).json()
@@ -196,4 +196,4 @@ def test_eval_metrics(client, auth):
     client.post("/api/chat", json={"message": "hello"}, headers=auth)
     metrics = client.get("/api/dashboard/eval/metrics", headers=auth).json()
     assert metrics["total_executions"] == 1
-    assert set(metrics["node_latencies"]) >= {"pinecone_retrieval", "final_response"}
+    assert set(metrics["node_latencies"]) >= {"memory_retrieval", "final_response"}

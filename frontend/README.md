@@ -1,70 +1,39 @@
-# Getting Started with Create React App
+# Remember — frontend
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+React + Vite + Tailwind. No component library; the shared pieces live in
+`src/components/ui.jsx`.
 
-## Available Scripts
+```bash
+npm install
+npm run dev      # http://localhost:3000, proxies /api to http://localhost:8001
+npm run build    # production files in build/
+```
 
-In the project directory, you can run:
+No backend handy? `python ../backend/demo.py` runs one in memory.
 
-### `npm start`
+## Layout
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+```
+src/
+  App.jsx              Routes
+  index.css            Design tokens (light + dark) and base styles
+  lib/                 API client, auth, formatting, score maths
+  components/
+    ui.jsx             Button, Card, Input, Tabs, CodeBlock, …
+    Score.jsx          The score bar used wherever a memory's score appears
+    MemoryCard.jsx     One memory with its score and actions
+    Trace.jsx          Step-by-step view of one pipeline run
+    AppShell.jsx       Sidebar and page frame
+  pages/               One file per screen
+```
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+## Conventions
 
-### `npm test`
-
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
-
-### `npm run build`
-
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
-
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
-
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
-
-### `npm run eject`
-
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
-
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
-
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
-
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
-
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
-
-### Code Splitting
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
-
-### Analyzing the Bundle Size
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
-
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `npm run build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+- **Colours come from tokens.** Use the Tailwind names defined in
+  `tailwind.config.js` (`bg-surface`, `text-muted`, `border-line`, `bg-accent`…),
+  never raw hex or Tailwind's built-in palette, so both themes keep working.
+- **The four score signals have fixed colours** (`sig-relevance`, `sig-recency`,
+  `sig-frequency`, `sig-feedback`). Show scores with `ScoreBar`, not a new chart.
+- **No text smaller than `text-xs`.**
+- Every icon-only button needs an `aria-label`.
+- No third-party scripts, fonts or analytics.

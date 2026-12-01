@@ -13,7 +13,14 @@ pytest backend/tests
 ```
 
 The tests use in-memory MongoDB and Redis and a scripted LLM, so they need no
-services and no API keys. To run the app itself, see the [README](README.md).
+services and no API keys.
+
+To see your change in the app without installing anything else:
+
+```bash
+python backend/demo.py                      # in-memory backend with a canned LLM
+cd frontend && npm install && npm run dev   # http://localhost:3000, demo@example.com / demo-password
+```
 
 ## Making a change
 
@@ -21,7 +28,8 @@ services and no API keys. To run the app itself, see the [README](README.md).
    the approach before you spend time on it.
 2. Branch from `main`.
 3. Add or update tests. A bug fix should come with a test that fails without it.
-4. Run `pytest backend/tests` — CI runs the same thing on every pull request.
+4. Run `pytest backend/tests`, and `npm run build` in `frontend/` if you touched it — CI runs both
+   on every pull request.
 5. Open a pull request that says what changed and why.
 
 ## Where things go
@@ -32,6 +40,7 @@ services and no API keys. To run the app itself, see the [README](README.md).
 | A data connector | `backend/connectors/` | [docs/extending.md](docs/extending.md#data-connectors) |
 | A coding-tool integration | `integrations/<tool>/` | [docs/coding-tools.md](docs/coding-tools.md) |
 | An API endpoint | `backend/server.py` | |
+| A dashboard page | `frontend/src/pages/` | [frontend/README.md](frontend/README.md) |
 
 Providers and connectors that need a third-party package are usually better
 published as a separate plugin package than added here, so the core stays light.

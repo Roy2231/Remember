@@ -137,36 +137,3 @@ class GeminiProvider(_HttpProvider):
         if not text:
             raise LLMError("gemini: empty reply")
         return text
-
-
-class EmergentProvider(LLMProvider):
-    """Optional: routes OpenAI / Anthropic / Gemini models through an Emergent universal key.
-
-    Only active when ``EMERGENT_LLM_KEY`` is set and the private
-    ``emergentintegrations`` package is installed.
-    """
-
-    name = "emergent"
-    VENDORS = ("openai", "anthropic", "gemini")
-
-    def is_configured(self):
-        if not os.environ.get("EMERGENT_LLM_KEY"):
-            return False
-        try:
-            import emergentintegrations.llm.chat  # noqa: F401
-        except ImportError:
-            return False
-        return True
-
-    async def complete(self, *, model, system, prompt, purpose="chat"):
-        import uuid
-        from emergentintegrations.llm.chat import LlmChat, UserMessage
-
-        # Model is "<vendor>/<model>", e.g. "openai/gpt-4o-mini".
-        vendor, _, vendor_model = model.partition("/")
-        chat = LlmChat(
-            api_key=os.environ.get("EMERGENT_LLM_KEY"),
-            session_id=f"{purpose}-{uuid.uuid4()}",
-            system_message=system,
-        ).with_model(vendor, vendor_model)
-        return await chat.send_message(UserMessage(text=prompt))

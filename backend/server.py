@@ -25,7 +25,7 @@ from plugins import load_plugins  # noqa: E402
 from memory_system import MemorySystem, MemoryStoreUnavailable, DEFAULT_THRESHOLD  # noqa: E402
 from auth import (  # noqa: E402
     hash_password, verify_password, create_access_token, create_refresh_token,
-    set_auth_cookies, get_current_user, seed_admin, validate_google_session,
+    set_auth_cookies, get_current_user, seed_admin,
 )
 from benchmark_cases import BENCHMARK_CASES  # noqa: E402
 
@@ -189,9 +189,6 @@ async def login(request: AuthLogin):
 
 @api_router.post("/auth/logout")
 async def logout(request: Request):
-    session_token = request.cookies.get("session_token")
-    if session_token:
-        await db.user_sessions.delete_many({"session_token": session_token})
     resp = JSONResponse(content={"success": True})
     for cookie in ("access_token", "refresh_token", "session_token"):
         resp.delete_cookie(cookie, path="/")
@@ -201,53 +198,6 @@ async def logout(request: Request):
 @api_router.get("/auth/me")
 async def auth_me(user: dict = Depends(require_user)):
     return user
-
-
-# ── Google OAuth ───────────────────────────────────────────────────
-
-@api_router.get("/auth/google/callback")
-async def google_callback(session_id: str):
-    """Process Google OAuth callback — validate session_id with Emergent Auth."""
-    google_data = await validate_google_session(session_id)
-    email = google_data["email"].lower().strip()
-    name = google_data.get("name", "")
-    picture = google_data.get("picture", "")
-    session_token = google_data.get("session_token", "")
-    role = "user"
-
-    # Upsert user
-    existing = await db.auth_users.find_one({"email": email})
-    if existing:
-        user_id = existing.get("user_id") or str(existing["_id"])
-        role = existing.get("role", "user")
-        await db.auth_users.update_one(
-            {"email": email},
-            {"$set": {"name": name, "picture": picture, "last_login": now_iso()}}
-        )
-    else:
-        user_id = f"user_{uuid.uuid4().hex[:12]}"
-        await db.auth_users.insert_one({
-            "user_id": user_id, "email": email, "name": name, "picture": picture,
-            "role": "user", "password_hash": "",
-            "created_at": now_iso(),
-        })
-
-    # Store session
-    if session_token:
-        await db.user_sessions.insert_one({
-            "user_id": user_id, "session_token": session_token,
-            "expires_at": (utcnow() + timedelta(days=7)).isoformat(),
-            "created_at": now_iso(),
-        })
-
-    # Also generate JWT for localStorage approach
-    resp = JSONResponse(content={
-        "id": user_id, "email": email, "name": name, "role": role,
-        "picture": picture, "token": create_access_token(user_id, email),
-    })
-    if session_token:
-        resp.set_cookie(key="session_token", value=session_token, httponly=True, secure=True, samesite="none", max_age=604800, path="/")
-    return resp
 
 
 # ── Password Reset ─────────────────────────────────────────────────
@@ -438,7 +388,7 @@ async def run_memory_pipeline(message, session_id, *, user_id=None, agent_id=Non
     except Exception as e:
         logger.error(f"Retrieval error: {e}")
         retrieved = []
-    trace.add("pinecone_retrieval", "Vector Retrieval", "retrieval", {
+    trace.add("memory_retrieval", "Retrieval", "retrieval", {
         "query": message,
         "candidates_found": len(retrieved),
         "memories": [{"id": m["id"], "text": m["text"], "similarity": m.get("similarity", 0)} for m in retrieved],
@@ -1052,7 +1002,7 @@ async def get_benchmark_results():
 app.include_router(api_router)
 app.include_router(private_router)
 
-# NOTE: allow_credentials must stay off (it breaks the K8s ingress + bearer auth setup).
+# Auth is a bearer token, so credentialed CORS is not needed (and "*" origins forbid it).
 cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,

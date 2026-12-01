@@ -57,7 +57,7 @@ fake_llm = FakeLLM()
 import llm  # noqa: E402
 
 # Start from a clean slate: no real provider may be picked up from the developer's env.
-for _var in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "EMERGENT_LLM_KEY",
+for _var in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
              "OLLAMA_BASE_URL", "OLLAMA_MODELS", "LLM_BASE_URL", "LLM_MODELS", "LLM_API_KEY",
              "REMEMBER_MODELS", "REMEMBER_DEFAULT_MODEL", "REMEMBER_EXTRACTOR_MODEL", "REMEMBER_PLUGINS"):
     os.environ.pop(_var, None)

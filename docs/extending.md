@@ -22,7 +22,6 @@ Which service answers is configuration.
 | `gemini` | `GEMINI_API_KEY` | |
 | `ollama` | `OLLAMA_MODELS=llama3.2,qwen2.5` | `OLLAMA_BASE_URL` defaults to `http://localhost:11434/v1` |
 | `custom` | `LLM_BASE_URL` + `LLM_MODELS` (+ `LLM_API_KEY`) | Any OpenAI-compatible server: Groq, OpenRouter, vLLM, LM Studio, Together, … |
-| `emergent` | `EMERGENT_LLM_KEY` + the `emergentintegrations` package | Only used for a vendor whose own key is not set |
 
 Configure as many as you like. The dashboard's model picker (`GET /api/models`)
 lists whatever is usable.

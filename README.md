@@ -17,8 +17,8 @@ use, and user feedback — with weights that depend on the agent's category.
 
 | Area | What it does |
 | --- | --- |
-| **Playground** | Chat, inspect/toggle/delete memories, and watch the pipeline as a node graph |
-| **Dashboard** | End users, API keys, agents, score simulator |
+| **Playground** | Chat, inspect/toggle/delete memories, and read a step-by-step trace of every turn |
+| **Dashboard** | End users, API keys, agents, score tuning |
 | **Evaluation** | Latency metrics from real traces plus a small LoCoMo-style benchmark |
 | **V1 API** | `X-API-Key` endpoints for storing memories and memory-augmented chat |
 | **Hook** | `memory_hook.py`, a CLI + MCP server + Claude Code plugin that adds memory to coding tools |
@@ -41,25 +41,41 @@ backend/
   llm/                 Pluggable LLM providers
   connectors/          Data-source connectors + import CLI
   plugins.py           Loads third-party plugins
-  auth.py              JWT + Google sign-in
+  auth.py              Email + password sign-in (JWT)
+  demo.py              Runs everything in memory, no services needed
   benchmark_cases.py   Benchmark fixtures
   static/memory_hook.py  Downloadable CLI / MCP server
   tests/               pytest suite (no external services needed)
-frontend/              React + Tailwind + shadcn/ui + React Flow
+frontend/              React + Vite + Tailwind
 integrations/
   claude-code/         Claude Code plugin (MCP server + hooks)
 docs/                  Extending and integration guides
 ```
 
-## Running it
+## Try it in two minutes
 
-**Backend** (Python 3.11, MongoDB, Redis):
+No database, no Redis and no API key needed — everything runs in memory with a
+canned stand-in LLM, and is gone when you stop it.
+
+```bash
+pip install -r backend/requirements-dev.txt
+python backend/demo.py                      # API on :8001
+
+cd frontend && npm install && npm run dev   # site on http://localhost:3000
+```
+
+Sign in with `demo@example.com` / `demo-password`. Set `OPENAI_API_KEY` (or any
+other provider below) before starting `demo.py` to use a real model.
+
+## Running it for real
+
+**Backend** (Python 3.11+, MongoDB, Redis):
 
 ```bash
 cd backend
-pip install -r requirements-core.txt
+pip install -r requirements.txt
 cp .env.example .env        # then fill it in
-uvicorn server:app --reload --port 8001
+uvicorn server:app --port 8001
 ```
 
 Settings in `backend/.env`:
@@ -81,20 +97,23 @@ Settings in `backend/.env`:
 | `DEV_RETURN_RESET_TOKEN` | no | Local development only — see below |
 
 At least one LLM must be configured; [docs/extending.md](docs/extending.md) has
-the details. `requirements.txt` is the larger pinned set used by the
-Emergent-hosted deployment and includes a package that is not on PyPI — use
-`requirements-core.txt` everywhere else.
+the details.
 
 If Redis is unreachable the app keeps serving: reads return empty and writes
 answer `503`.
 
-**Frontend:**
+**Frontend** (Node 18+):
 
 ```bash
 cd frontend
-yarn install
-REACT_APP_BACKEND_URL=http://localhost:8001 yarn start
+npm install
+npm run dev          # development, proxies /api to http://localhost:8001
+npm run build        # production files in frontend/build
 ```
+
+For a production build served from a different origin than the API, set
+`VITE_BACKEND_URL` (see `frontend/.env.example`) and add that site's origin to
+`CORS_ORIGINS`.
 
 ## Tests
 
@@ -151,8 +170,7 @@ the response.
 - Retrieval is keyword overlap, standing in for a real vector search.
 - Playground sessions, memories and the API-key list are shared between all
   signed-in dashboard users rather than scoped per account.
-- Google sign-in goes through Emergent's hosted auth service, so it only works
-  on an Emergent deployment. Email + password sign-in works everywhere.
+- Sign-in is email + password only; there is no social login.
 - The memory store is Redis only; it is not yet pluggable.
 
 ## Contributing

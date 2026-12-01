@@ -44,21 +44,13 @@ def test_bad_tokens_are_rejected(client):
     assert client.get("/api/auth/me", headers={"Authorization": "Bearer garbage"}).status_code == 401
 
 
-def test_google_user_token_works(client, monkeypatch):
-    """Google users have a non-ObjectId id; their JWT used to crash with a 500."""
-    async def fake_validate(session_id):
-        return {"email": "g@example.com", "name": "G", "picture": "", "session_token": ""}
-    monkeypatch.setattr(server, "validate_google_session", fake_validate)
-
-    res = client.get("/api/auth/google/callback", params={"session_id": "abc"})
-    assert res.status_code == 200
-    headers = {"Authorization": f"Bearer {res.json()['token']}"}
-    me = client.get("/api/auth/me", headers=headers)
-    assert me.status_code == 200
-    assert me.json()["email"] == "g@example.com"
-
-    # A Google-only account has no password: password login is a clean 401, not a crash.
-    assert client.post("/api/auth/login", json={"email": "g@example.com", "password": "x"}).status_code == 401
+def test_account_without_password_cannot_log_in(client):
+    """An account with no password hash gets a clean 401 on password login, not a crash."""
+    import asyncio
+    asyncio.run(server.db.auth_users.insert_one(
+        {"user_id": "user_abc", "email": "ext@example.com", "name": "E", "password_hash": ""}))
+    assert client.post("/api/auth/login", json={"email": "ext@example.com", "password": "x"}).status_code == 401
+    assert client.get("/api/auth/google/callback", params={"session_id": "abc"}).status_code == 404
 
 
 def test_forgot_password_does_not_leak_token(client):
