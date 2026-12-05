@@ -49,7 +49,8 @@ relevance.
 | **Plugins** | Add providers and connectors from your own Python package. No fork needed. [Guide](docs/extending.md#packaging-a-plugin) |
 
 Nothing here calls home. There is no hosted service, no telemetry and no
-third-party script. Your accounts, keys and memories live in your own database.
+third-party script. There are no accounts and no sign-in. Your memories live
+in your own database.
 
 ## Try it in two minutes
 
@@ -63,8 +64,6 @@ python backend/demo.py                      # API on :8001
 cd frontend && npm install && npm run dev   # site on http://localhost:3000
 ```
 
-Sign in with `demo@example.com` and `demo-password`.
-
 To use a real model in the demo, set `OPENAI_API_KEY` (or any other provider
 listed below) before starting `demo.py`.
 
@@ -72,21 +71,15 @@ listed below) before starting `demo.py`.
 
 ### Backend
 
-Requires Python 3.11 or newer and Redis. Accounts, agents, keys and traces are
+Requires Python 3.11 or newer and Redis. Agents, keys and traces are
 kept in a SQLite file, which needs no setup.
 
 ```bash
 cd backend
 pip install -r requirements.txt
-cp .env.example .env        # then fill it in
+cp .env.example .env        # then choose a model
 uvicorn server:app --port 8001
 ```
-
-**Required settings**
-
-| Variable | Purpose |
-| --- | --- |
-| `JWT_SECRET` | Long random string used to sign login tokens |
 
 **Language model (set at least one)**
 
@@ -103,11 +96,8 @@ uvicorn server:app --port 8001
 | --- | --- |
 | `DATABASE_PATH` | SQLite file to use. Defaults to `backend/remember.db`, created on first run |
 | `REDIS_URL` | Defaults to `redis://localhost:6379/0` |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Creates an admin account at startup. Skipped if no password is set |
 | `CORS_ORIGINS` | Comma-separated allowed origins. Defaults to `*` |
-| `ACCESS_TOKEN_MINUTES` | How long a login lasts. Defaults to 720 |
 | `REMEMBER_PLUGINS` | Comma-separated Python modules to load at startup |
-| `DEV_RETURN_RESET_TOKEN` | Local development only. See [Password reset](#password-reset) |
 
 If Redis is unreachable the app keeps serving: reads return empty and writes
 answer `503`.
@@ -129,16 +119,16 @@ If the built site is served from a different origin than the API, set
 
 ## Use the API
 
-Create an API key in the dashboard, or create an agent, which comes with its own
-key.
+No key is needed. To keep one app's memories in their own space, create an agent
+in the dashboard and send its key in the `X-API-Key` header.
 
 ```bash
 # Store facts about one of your end users
-curl -X POST $URL/api/v1/memories -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+curl -X POST $URL/api/v1/memories -H "Content-Type: application/json" \
   -d '{"user_id": "user_42", "memories": ["Prefers TypeScript"]}'
 
 # Chat with memory
-curl -X POST $URL/api/v1/chat -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+curl -X POST $URL/api/v1/chat -H "Content-Type: application/json" \
   -d '{"user_id": "user_42", "message": "What should I use for my new project?"}'
 ```
 
@@ -154,6 +144,16 @@ curl -X POST $URL/api/v1/chat -H "X-API-Key: $KEY" -H "Content-Type: application
 The last three let you keep your own model and chat loop: ask for context before
 you call your model, then report the finished turn afterwards.
 
+## No authentication
+
+Remember has no accounts, passwords or sign-in. Anyone who can reach the server
+can open the dashboard and read, change or delete everything in it. Run it on
+your own machine or a private network, or put your own access control (a
+reverse proxy, VPN or firewall) in front of it before exposing it.
+
+API keys are optional labels, not locks. An agent's key routes a request to that
+agent's memory space, model and weights.
+
 ## Who can see what
 
 - An API request only reads, scores, ages and reuses memories that belong to the
@@ -161,17 +161,6 @@ you call your model, then report the finished turn afterwards.
 - An agent's key only sees memories stored through that agent, and uses that
   agent's model and score weights.
 - Playground memories and API-user memories are separate pools.
-- Every dashboard and playground endpoint requires a signed-in user.
-
-## Password reset
-
-`POST /api/auth/forgot-password` creates a reset token but does not return it,
-because returning it would let anyone reset any account. Email delivery is not
-wired up yet. To add it, send the token from `forgot_password` in
-`backend/server.py` using your own mail provider.
-
-For local development, set `DEV_RETURN_RESET_TOKEN=true` to get the token back in
-the response.
 
 ## Project layout
 
@@ -182,8 +171,7 @@ backend/
   llm/                   Pluggable LLM providers
   connectors/            Data-source connectors and the import CLI
   plugins.py             Loads third-party plugins
-  auth.py                Email and password sign-in (JWT)
-  store.py               SQLite document store for accounts, agents, keys and traces
+  store.py               SQLite document store for agents, keys and traces
   demo.py                Runs everything in memory, no services needed
   benchmark_cases.py     Benchmark fixtures
   static/memory_hook.py  Downloadable CLI and MCP server
@@ -207,9 +195,6 @@ LLM, so it needs no services and no API key.
 ## Known limits
 
 - Retrieval is keyword overlap, standing in for a real vector search.
-- Playground sessions, memories and the API-key list are shared between all
-  signed-in dashboard users instead of being scoped per account.
-- Sign-in is email and password only. There is no social login.
 - The memory store is Redis only. It is not yet pluggable.
 
 ## Contributing

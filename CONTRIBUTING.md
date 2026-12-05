@@ -19,7 +19,7 @@ To see your change in the app without installing anything else:
 
 ```bash
 python backend/demo.py                      # in-memory backend with a canned LLM
-cd frontend && npm install && npm run dev   # http://localhost:3000, demo@example.com / demo-password
+cd frontend && npm install && npm run dev   # http://localhost:3000
 ```
 
 ## Making a change

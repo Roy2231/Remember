@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
-    Bot, BookOpen, FlaskConical, Gauge, KeyRound, LayoutDashboard, LogOut, Menu, SlidersHorizontal, Upload, Users, X,
+    Bot, BookOpen, FlaskConical, Gauge, KeyRound, LayoutDashboard, Menu, SlidersHorizontal, Upload, Users, X,
 } from 'lucide-react';
-import { useAuth } from '@/lib/auth';
 import Logo from '@/components/Logo';
 import ThemeToggle from '@/components/ThemeToggle';
 import { cx } from '@/components/ui';
@@ -29,8 +28,6 @@ const NAV = [
 ];
 
 function Sidebar({ onNavigate }) {
-    const { user, logout } = useAuth();
-    const navigate = useNavigate();
     return (
         <div className="flex h-full w-60 flex-col border-r border-line bg-surface">
             <div className="flex h-14 items-center px-4"><Logo /></div>
@@ -59,23 +56,9 @@ function Sidebar({ onNavigate }) {
                 ))}
             </nav>
             <div className="border-t border-line p-3">
-                <div className="mb-3 flex items-center justify-between">
+                <div className="flex items-center justify-between">
                     <span className="text-xs text-muted">Theme</span>
                     <ThemeToggle />
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                        <div className="truncate text-sm font-medium">{user?.name || user?.email}</div>
-                        {user?.name && <div className="truncate text-xs text-muted">{user.email}</div>}
-                    </div>
-                    <button
-                        onClick={async () => { await logout(); navigate('/'); }}
-                        className="rounded-md p-2 text-muted hover:bg-sunken hover:text-ink"
-                        aria-label="Sign out"
-                        title="Sign out"
-                    >
-                        <LogOut size={16} />
-                    </button>
                 </div>
             </div>
         </div>

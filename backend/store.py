@@ -1,6 +1,6 @@
 """A small document store on SQLite.
 
-Accounts, agents, API keys, sessions and traces live here. SQLite ships with
+Agents, API keys, sessions and traces live here. SQLite ships with
 Python, so there is no database server to install or run: the whole store is
 one file (``DATABASE_PATH``), or ``:memory:`` for tests and the demo.
 

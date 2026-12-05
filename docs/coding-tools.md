@@ -9,7 +9,7 @@ Every setup needs the same three settings:
 | Variable | Meaning |
 | --- | --- |
 | `MEMORY_API_URL` | Your Remember server, e.g. `http://localhost:8001` |
-| `MEMORY_API_KEY` | An API key (or agent key) from the dashboard |
+| `MEMORY_API_KEY` | Optional. An agent's key, to use that agent's memory space |
 | `MEMORY_USER_ID` | Whose memories to use. One per person or per project |
 
 Get the script from this repo (`backend/static/memory_hook.py`) or from a
@@ -43,7 +43,6 @@ differs per tool (check the tool's MCP documentation):
       "args": ["/absolute/path/to/memory_hook.py", "serve"],
       "env": {
         "MEMORY_API_URL": "http://localhost:8001",
-        "MEMORY_API_KEY": "mk_live_...",
         "MEMORY_USER_ID": "my_project"
       }
     }
@@ -54,7 +53,7 @@ differs per tool (check the tool's MCP documentation):
 Claude Code without the plugin:
 
 ```bash
-claude mcp add remember -e MEMORY_API_URL=... -e MEMORY_API_KEY=... -e MEMORY_USER_ID=my_project \
+claude mcp add remember -e MEMORY_API_URL=... -e MEMORY_USER_ID=my_project \
   -- python3 /absolute/path/to/memory_hook.py serve
 ```
 

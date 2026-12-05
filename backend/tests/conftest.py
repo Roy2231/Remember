@@ -17,11 +17,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 
 os.environ.update({
     "DATABASE_PATH": ":memory:",
-    "JWT_SECRET": "test-secret-test-secret-test-secret-123",
-    "ADMIN_EMAIL": "admin@example.com",
-    "ADMIN_PASSWORD": "admin-test-password",
 })
-os.environ.pop("DEV_RETURN_RESET_TOKEN", None)
 
 
 class FakeLLM:
@@ -102,16 +98,10 @@ def memory():
     return MemorySystem(redis_client=fakeredis.FakeRedis(decode_responses=True))
 
 
-def register(client, email="dev@example.com", password="secret123"):
-    res = client.post("/api/auth/register", json={"email": email, "password": password})
-    assert res.status_code == 200, res.text
-    return {"Authorization": f"Bearer {res.json()['token']}"}
-
-
 @pytest.fixture
-def auth(client):
-    """Authorization headers for a freshly registered dashboard user."""
-    return register(client)
+def auth():
+    """Headers for dashboard calls. There are no accounts, so none are needed."""
+    return {}
 
 
 @pytest.fixture

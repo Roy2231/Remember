@@ -17,7 +17,7 @@ No backend handy? `python ../backend/demo.py` runs one in memory.
 src/
   App.jsx              Routes
   index.css            Design tokens (light + dark) and base styles
-  lib/                 API client, auth, formatting, score maths
+  lib/                 API client, formatting, score maths
   components/
     ui.jsx             Button, Card, Input, Tabs, CodeBlock, …
     Score.jsx          The score bar used wherever a memory's score appears

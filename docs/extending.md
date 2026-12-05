@@ -86,7 +86,6 @@ CLI sends them to a running server through the V1 API:
 ```bash
 cd backend
 export MEMORY_API_URL=http://localhost:8001
-export MEMORY_API_KEY=mk_live_...
 
 python -m connectors csv customers.csv --column notes --user-id user_42
 python -m connectors jsonl events.jsonl --field summary --user-id user_42

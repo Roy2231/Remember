@@ -5,12 +5,11 @@ from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 import os
 import re
-import hashlib
 import logging
 import uuid
 import secrets
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import Optional, List
@@ -21,11 +20,8 @@ load_dotenv(ROOT_DIR / '.env')
 import llm  # noqa: E402  (must load after .env)
 from plugins import load_plugins  # noqa: E402
 from memory_system import MemorySystem, MemoryStoreUnavailable, DEFAULT_THRESHOLD  # noqa: E402
-from auth import (  # noqa: E402
-    hash_password, verify_password, create_access_token, get_current_user, seed_admin,
-)
 from benchmark_cases import BENCHMARK_CASES  # noqa: E402
-from store import Database, DuplicateKeyError  # noqa: E402
+from store import Database  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -33,17 +29,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Accounts, agents, keys, sessions and traces: one SQLite file, no server to run.
+# Agents, keys, sessions and traces: one SQLite file, no server to run.
 db = Database(os.environ.get("DATABASE_PATH") or ROOT_DIR / "remember.db")
 
 memory_system = MemorySystem()
 load_plugins()
-
-MIN_PASSWORD_LENGTH = 6
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-# Only for local development: return the reset token in the API response instead of emailing it.
-DEV_RETURN_RESET_TOKEN = os.environ.get("DEV_RETURN_RESET_TOKEN", "").lower() in ("1", "true", "yes")
-
 
 def utcnow():
     return datetime.now(timezone.utc)
@@ -55,14 +45,12 @@ def now_iso():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await seed_admin(db)
     try:
         await db.api_keys.create_index("key")
         await db.sessions.create_index("id")
         await db.executions.create_index("id")
         await db.chat_messages.create_index(["session_id", "timestamp"])
         await db.users.create_index("user_id")
-        await db.agents.create_index("owner_id")
     except Exception as e:
         logger.warning(f"Could not create indexes: {e}")
     yield
@@ -71,15 +59,9 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Remember — AI Memory System", lifespan=lifespan)
 
 
-async def require_user(request: Request):
-    """Dependency: the signed-in dashboard user (Bearer JWT)."""
-    return await get_current_user(request, db)
-
-
-# Public routes (auth + API-key protected V1 routes declare their own dependencies).
+# There are no accounts: whoever can reach this server can use the dashboard, so run it
+# on your own machine or behind your own access control. The V1 routes check an API key.
 api_router = APIRouter(prefix="/api")
-# Dashboard + playground routes: every one requires a signed-in user.
-private_router = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
 
 
 @app.exception_handler(MemoryStoreUnavailable)
@@ -96,17 +78,6 @@ class ChatRequest(BaseModel):
 
 class FeedbackRequest(BaseModel):
     score: float = Field(ge=0, le=1)
-
-
-class AuthRegister(BaseModel):
-    email: str
-    password: str
-    name: str = Field(default="", max_length=120)
-
-
-class AuthLogin(BaseModel):
-    email: str
-    password: str
 
 
 class AgentCreate(BaseModel):
@@ -137,128 +108,10 @@ async def list_models():
     return [{"id": k, **v, "default": k == default} for k, v in llm.available_models().items()]
 
 
-# ── Auth Endpoints ─────────────────────────────────────────────────
-
-def _auth_response(user_id, email, name, role):
-    return {"id": user_id, "email": email, "name": name, "role": role, "token": create_access_token(user_id, email)}
-
-
-@api_router.post("/auth/register")
-async def register(request: AuthRegister):
-    email = request.email.lower().strip()
-    if not EMAIL_RE.match(email):
-        raise HTTPException(status_code=400, detail="Enter a valid email address")
-    if len(request.password) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
-    if await db.auth_users.find_one({"email": email}):
-        raise HTTPException(status_code=400, detail="Email already registered")
-    user_doc = {
-        "email": email, "password_hash": hash_password(request.password),
-        "name": request.name.strip() or email.split("@")[0],
-        "role": "user",
-        "created_at": now_iso(),
-    }
-    try:
-        result = await db.auth_users.insert_one(user_doc)
-    except DuplicateKeyError:
-        # Two registrations for the same email raced each other.
-        raise HTTPException(status_code=400, detail="Email already registered")
-    return _auth_response(str(result.inserted_id), email, user_doc["name"], "user")
-
-
-@api_router.post("/auth/login")
-async def login(request: AuthLogin):
-    email = request.email.lower().strip()
-    user = await db.auth_users.find_one({"email": email})
-    if not user or not verify_password(request.password, user.get("password_hash", "")):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
-    return _auth_response(str(user["_id"]), email, user.get("name", ""), user.get("role", "user"))
-
-
-@api_router.post("/auth/logout")
-async def logout():
-    # Tokens are held by the client, which signs out by discarding its copy.
-    return {"success": True}
-
-
-@api_router.get("/auth/me")
-async def auth_me(user: dict = Depends(require_user)):
-    return user
-
-
-# ── Password Reset ─────────────────────────────────────────────────
-
-class ForgotPasswordRequest(BaseModel):
-    email: str
-
-
-class ResetPasswordRequest(BaseModel):
-    token: str
-    new_password: str
-
-
-def _hash_reset_token(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
-@api_router.post("/auth/forgot-password")
-async def forgot_password(request: ForgotPasswordRequest):
-    """Create a password reset token.
-
-    The token is never returned to the caller unless DEV_RETURN_RESET_TOKEN is set:
-    returning it would let anyone take over any account just by knowing the email.
-    Wire up an email provider here to deliver the reset link.
-    """
-    message = {"message": "If an account exists with that email, a reset link has been sent."}
-    email = request.email.lower().strip()
-    user = await db.auth_users.find_one({"email": email})
-    if not user:
-        # Don't reveal whether email exists
-        return message
-
-    reset_token = secrets.token_urlsafe(32)
-    await db.password_resets.insert_one({
-        "email": email,
-        "token_hash": _hash_reset_token(reset_token),
-        "expires_at": (utcnow() + timedelta(hours=1)).isoformat(),
-        "used": False,
-        "created_at": now_iso(),
-    })
-
-    if DEV_RETURN_RESET_TOKEN:
-        return {**message, "reset_token": reset_token}
-    return message
-
-
-@api_router.post("/auth/reset-password")
-async def reset_password(request: ResetPasswordRequest):
-    """Reset password using a valid reset token."""
-    if len(request.new_password) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
-
-    reset_doc = await db.password_resets.find_one(
-        {"token_hash": _hash_reset_token(request.token), "used": False}, {"_id": 0})
-    if not reset_doc:
-        raise HTTPException(status_code=400, detail="Invalid or expired reset token")
-
-    expires_at = datetime.fromisoformat(reset_doc["expires_at"])
-    if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
-    if expires_at < utcnow():
-        raise HTTPException(status_code=400, detail="Reset token has expired")
-
-    await db.auth_users.update_one(
-        {"email": reset_doc["email"]}, {"$set": {"password_hash": hash_password(request.new_password)}})
-    # Invalidate every outstanding reset token for this account, not just this one.
-    await db.password_resets.update_many({"email": reset_doc["email"]}, {"$set": {"used": True}})
-
-    return {"message": "Password reset successfully. You can now log in."}
-
-
 # ── Agent Endpoints ────────────────────────────────────────────────
 
 @api_router.post("/agents")
-async def create_agent(req: AgentCreate, user: dict = Depends(require_user)):
+async def create_agent(req: AgentCreate):
     extractor_model = req.extractor_model or llm.default_extractor_model()
     if not llm.is_known_model(extractor_model):
         raise HTTPException(status_code=400, detail=f"Unknown model '{extractor_model}'")
@@ -271,7 +124,6 @@ async def create_agent(req: AgentCreate, user: dict = Depends(require_user)):
         "category": category,
         "scoring_weights": dict(AGENT_CATEGORY_DEFAULTS[category]),
         "extractor_model": extractor_model,
-        "owner_id": user["id"],
         "api_key": raw_key,
         "memory_count": 0,
         "user_count": 0,
@@ -281,15 +133,15 @@ async def create_agent(req: AgentCreate, user: dict = Depends(require_user)):
     # Also create an API key entry for this agent
     await db.api_keys.insert_one({
         "id": str(uuid.uuid4()), "key": raw_key, "name": f"Agent: {agent['name']}",
-        "active": True, "usage_count": 0, "agent_id": agent["id"], "owner_id": user["id"],
+        "active": True, "usage_count": 0, "agent_id": agent["id"],
         "created_at": now_iso(), "last_used": None,
     })
     return agent
 
 
 @api_router.get("/agents")
-async def list_agents(user: dict = Depends(require_user)):
-    agents = await db.agents.find({"owner_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
+async def list_agents():
+    agents = await db.agents.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
     # Enrich with API usage — one query for all agents instead of one per agent.
     key_docs = await db.api_keys.find(
         {"agent_id": {"$in": [a["id"] for a in agents]}}, {"_id": 0, "agent_id": 1, "usage_count": 1}
@@ -301,8 +153,8 @@ async def list_agents(user: dict = Depends(require_user)):
 
 
 @api_router.delete("/agents/{agent_id}")
-async def delete_agent(agent_id: str, user: dict = Depends(require_user)):
-    result = await db.agents.delete_one({"id": agent_id, "owner_id": user["id"]})
+async def delete_agent(agent_id: str):
+    result = await db.agents.delete_one({"id": agent_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Agent not found")
     await db.api_keys.delete_many({"agent_id": agent_id})
@@ -310,8 +162,8 @@ async def delete_agent(agent_id: str, user: dict = Depends(require_user)):
 
 
 @api_router.get("/agents/{agent_id}")
-async def get_agent(agent_id: str, user: dict = Depends(require_user)):
-    agent = await db.agents.find_one({"id": agent_id, "owner_id": user["id"]}, {"_id": 0})
+async def get_agent(agent_id: str):
+    agent = await db.agents.find_one({"id": agent_id}, {"_id": 0})
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found")
     # Enrich with live stats
@@ -484,12 +336,12 @@ async def run_memory_pipeline(message, session_id, *, user_id=None, agent_id=Non
 
 # ── Playground: sessions, chat, memories ───────────────────────────
 
-@private_router.get("/sessions")
+@api_router.get("/sessions")
 async def get_sessions():
     return await db.sessions.find({}, {"_id": 0}).sort("last_activity", -1).to_list(100)
 
 
-@private_router.post("/sessions")
+@api_router.post("/sessions")
 async def create_session():
     count = await db.sessions.count_documents({})
     now = now_iso()
@@ -504,7 +356,7 @@ async def create_session():
     return session
 
 
-@private_router.delete("/sessions/{session_id}")
+@api_router.delete("/sessions/{session_id}")
 async def delete_session(session_id: str):
     await db.sessions.delete_one({"id": session_id})
     await db.chat_messages.delete_many({"session_id": session_id})
@@ -512,7 +364,7 @@ async def delete_session(session_id: str):
     return {"success": True}
 
 
-@private_router.post("/chat")
+@api_router.post("/chat")
 async def chat(request: ChatRequest):
     chat_msg, _ = await run_memory_pipeline(request.message, request.session_id, playground=True)
 
@@ -537,7 +389,7 @@ async def chat(request: ChatRequest):
         "id", "message", "response", "execution_id", "used_memories", "discarded_memories", "timestamp")}
 
 
-@private_router.get("/memories")
+@api_router.get("/memories")
 async def get_memories(search: Optional[str] = None, session_id: Optional[str] = None):
     if session_id:
         memories = memory_system.get_memories_for_session(session_id)
@@ -549,21 +401,21 @@ async def get_memories(search: Optional[str] = None, session_id: Optional[str] =
     return memories
 
 
-@private_router.delete("/memories/{memory_id}")
+@api_router.delete("/memories/{memory_id}")
 async def delete_memory(memory_id: str):
     if not memory_system.delete_memory(memory_id):
         raise HTTPException(status_code=404, detail="Memory not found")
     return {"success": True}
 
 
-@private_router.post("/memories/{memory_id}/feedback")
+@api_router.post("/memories/{memory_id}/feedback")
 async def submit_feedback(memory_id: str, request: FeedbackRequest):
     if not memory_system.update_feedback(memory_id, request.score):
         raise HTTPException(status_code=404, detail="Memory not found")
     return {"success": True}
 
 
-@private_router.patch("/memories/{memory_id}/toggle")
+@api_router.patch("/memories/{memory_id}/toggle")
 async def toggle_memory(memory_id: str):
     active = memory_system.toggle_memory(memory_id)
     if active is None:
@@ -571,7 +423,7 @@ async def toggle_memory(memory_id: str):
     return {"id": memory_id, "active": active}
 
 
-@private_router.get("/execution/{execution_id}")
+@api_router.get("/execution/{execution_id}")
 async def get_execution(execution_id: str):
     execution = await db.executions.find_one({"id": execution_id}, {"_id": 0})
     if not execution:
@@ -579,7 +431,7 @@ async def get_execution(execution_id: str):
     return execution
 
 
-@private_router.get("/chat/history")
+@api_router.get("/chat/history")
 async def get_chat_history(session_id: Optional[str] = None):
     query = {}
     if session_id:
@@ -587,13 +439,17 @@ async def get_chat_history(session_id: Optional[str] = None):
     return await db.chat_messages.find(query, {"_id": 0}).sort("timestamp", 1).to_list(100)
 
 
-# ── API Key validation ─────────────────────────────────────────────
+# ── API keys (optional, they select an agent) ─────────────────────────────────────────────
 
 async def validate_api_key(request: Request):
-    """Dependency: the active API key document for the X-API-Key header."""
+    """Dependency: the key document for the X-API-Key header, or {} when no key is sent.
+
+    Keys are optional. They are not a security boundary: a key says which agent a
+    request belongs to, so it gets that agent's memories, model and weights.
+    """
     api_key = request.headers.get("X-API-Key")
     if not api_key:
-        raise HTTPException(status_code=401, detail="API key required in X-API-Key header")
+        return {}
     key_doc = await db.api_keys.find_one_and_update(
         {"key": api_key, "active": True},
         {"$inc": {"usage_count": 1}, "$set": {"last_used": now_iso()}},
@@ -670,7 +526,7 @@ async def v1_get_user_memories(user_id: str, key_doc: dict = Depends(validate_ap
 
 # ── Dashboard Endpoints ────────────────────────────────────────────
 
-@private_router.get("/dashboard/stats")
+@api_router.get("/dashboard/stats")
 async def dashboard_stats():
     return {
         "total_users": await db.users.count_documents({}),
@@ -683,7 +539,7 @@ async def dashboard_stats():
     }
 
 
-@private_router.get("/dashboard/users")
+@api_router.get("/dashboard/users")
 async def dashboard_users(search: Optional[str] = None):
     query = {}
     if search:
@@ -696,7 +552,7 @@ async def dashboard_users(search: Optional[str] = None):
     return users
 
 
-@private_router.get("/dashboard/users/{user_id}")
+@api_router.get("/dashboard/users/{user_id}")
 async def dashboard_user_detail(user_id: str):
     user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
     if not user:
@@ -713,7 +569,7 @@ class ApiKeyCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
 
-@private_router.get("/dashboard/api-keys")
+@api_router.get("/dashboard/api-keys")
 async def list_api_keys():
     keys = await db.api_keys.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
     # Mask full key, show preview only
@@ -723,8 +579,8 @@ async def list_api_keys():
     return keys
 
 
-@private_router.post("/dashboard/api-keys")
-async def create_api_key(request: ApiKeyCreateRequest, user: dict = Depends(require_user)):
+@api_router.post("/dashboard/api-keys")
+async def create_api_key(request: ApiKeyCreateRequest):
     raw_key = "mk_live_" + secrets.token_hex(20)
     key_doc = {
         "id": str(uuid.uuid4()),
@@ -732,7 +588,6 @@ async def create_api_key(request: ApiKeyCreateRequest, user: dict = Depends(requ
         "name": request.name.strip(),
         "active": True,
         "usage_count": 0,
-        "owner_id": user["id"],
         "created_at": now_iso(),
         "last_used": None,
     }
@@ -740,7 +595,7 @@ async def create_api_key(request: ApiKeyCreateRequest, user: dict = Depends(requ
     return {"id": key_doc["id"], "key": raw_key, "name": key_doc["name"], "created_at": key_doc["created_at"]}
 
 
-@private_router.delete("/dashboard/api-keys/{key_id}")
+@api_router.delete("/dashboard/api-keys/{key_id}")
 async def revoke_api_key(key_id: str):
     result = await db.api_keys.update_one({"id": key_id}, {"$set": {"active": False}})
     if result.matched_count == 0:
@@ -836,7 +691,7 @@ def _latency_summary(values):
     }
 
 
-@private_router.get("/dashboard/eval/metrics")
+@api_router.get("/dashboard/eval/metrics")
 async def eval_metrics():
     """Aggregate latency and quality metrics from execution traces."""
     executions = await db.executions.find({}, {"_id": 0}).sort("timestamp", -1).to_list(200)
@@ -955,7 +810,7 @@ async def _run_benchmark_case(tc):
             memory_system.delete_memory(s["id"])
 
 
-@private_router.post("/dashboard/eval/benchmark")
+@api_router.post("/dashboard/eval/benchmark")
 async def run_benchmark():
     """Run simplified LoCoMo-style benchmark suite."""
     overall_start = time.time()
@@ -976,16 +831,15 @@ async def run_benchmark():
     return run
 
 
-@private_router.get("/dashboard/eval/benchmark/results")
+@api_router.get("/dashboard/eval/benchmark/results")
 async def get_benchmark_results():
     """Get recent benchmark run results."""
     return await db.benchmark_runs.find({}, {"_id": 0}).sort("timestamp", -1).to_list(10)
 
 
 app.include_router(api_router)
-app.include_router(private_router)
 
-# Auth is a bearer token, so credentialed CORS is not needed (and "*" origins forbid it).
+# Nothing uses cookies, so credentialed CORS is not needed (and "*" origins forbid it).
 cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,

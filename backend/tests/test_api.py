@@ -1,4 +1,3 @@
-from conftest import register
 
 
 def store(client, api_key, user_id, memories):
@@ -9,8 +8,9 @@ def store(client, api_key, user_id, memories):
 
 # ── V1 API ─────────────────────────────────────────────────────────
 
-def test_v1_requires_api_key(client):
-    assert client.post("/api/v1/memories", json={"user_id": "u", "memories": ["x"]}).status_code == 401
+def test_v1_works_without_a_key_but_rejects_a_wrong_one(client):
+    assert client.post("/api/v1/memories", json={"user_id": "u", "memories": ["x"]}).status_code == 200
+    assert len(client.get("/api/v1/users/u/memories").json()) == 1
     bad = {"X-API-Key": "mk_live_nope"}
     assert client.post("/api/v1/chat", json={"user_id": "u", "message": "hi"}, headers=bad).status_code == 401
 
@@ -80,13 +80,20 @@ def test_agent_scoring_weights_are_applied(client, auth, llm):
     assert scores["sales"] == round(0.35 + 0.30 + 0.02 + 0.075, 3)
 
 
-def test_agent_rejects_unknown_model_and_hides_other_owners(client, auth):
+def test_agent_rejects_unknown_model_and_can_be_deleted(client, auth):
     assert client.post("/api/agents", json={"name": "x", "extractor_model": "nope"}, headers=auth).status_code == 400
     agent = client.post("/api/agents", json={"name": "mine"}, headers=auth).json()
-    other = register(client, "other@example.com")
-    assert client.get("/api/agents", headers=other).json() == []
-    assert client.get(f"/api/agents/{agent['id']}", headers=other).status_code == 404
-    assert client.delete(f"/api/agents/{agent['id']}", headers=other).status_code == 404
+    assert [a["id"] for a in client.get("/api/agents").json()] == [agent["id"]]
+    assert client.delete(f"/api/agents/{agent['id']}").status_code == 200
+    assert client.get(f"/api/agents/{agent['id']}").status_code == 404
+    key = {"X-API-Key": agent["api_key"]}
+    assert client.post("/api/v1/memories", json={"user_id": "u", "memories": ["x"]}, headers=key).status_code == 401
+
+
+def test_dashboard_needs_no_sign_in(client):
+    assert client.get("/api/dashboard/stats").status_code == 200
+    assert client.get("/api/sessions").status_code == 200
+    assert client.post("/api/auth/login", json={"email": "a@b.co", "password": "x"}).status_code == 404
 
 
 def test_request_validation(client, api_key):

@@ -22,7 +22,7 @@ Usage:
 
 Configuration (environment variables):
     MEMORY_API_URL    — Your Memory System API URL (required)
-    MEMORY_API_KEY    — Your API key from the dashboard (required)
+    MEMORY_API_KEY    — An agent's key, to use that agent's memory space (optional)
     MEMORY_USER_ID    — Default user identifier (required)
 
 MCP setup (the JSON shape most tools use):
@@ -33,7 +33,6 @@ MCP setup (the JSON shape most tools use):
                 "args": ["/path/to/memory_hook.py", "serve"],
                 "env": {
                     "MEMORY_API_URL": "https://your-app.example.com",
-                    "MEMORY_API_KEY": "mk_live_...",
                     "MEMORY_USER_ID": "my_project"
                 }
             }
@@ -61,14 +60,13 @@ class ApiError(Exception):
 
 def api_request(method, path, body=None, timeout=30):
     """Make an API request to the Memory System. Raises ApiError on failure."""
-    if not API_URL or not API_KEY:
-        raise ApiError("MEMORY_API_URL and MEMORY_API_KEY must be set")
+    if not API_URL:
+        raise ApiError("MEMORY_API_URL must be set")
     url = f"{API_URL}/api{path}"
     data = json.dumps(body).encode() if body else None
-    headers = {
-        "Content-Type": "application/json",
-        "X-API-Key": API_KEY,
-    }
+    headers = {"Content-Type": "application/json"}
+    if API_KEY:
+        headers["X-API-Key"] = API_KEY
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -234,9 +232,9 @@ def run_mcp_server():
     messages with Content-Length headers, so that is accepted too and answered
     in kind.
     """
-    if not API_URL or not API_KEY:
+    if not API_URL:
         # Stay up so the tool can report the problem instead of failing to connect.
-        print("Warning: MEMORY_API_URL / MEMORY_API_KEY not set; tool calls will fail", file=sys.stderr)
+        print("Warning: MEMORY_API_URL not set; tool calls will fail", file=sys.stderr)
 
     print(f"Memory Hook MCP server starting (user: {USER_ID})", file=sys.stderr)
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
@@ -387,7 +385,7 @@ def run_hook_stop(payload):
 
 def run_hook(handler):
     try:
-        if API_URL and API_KEY:
+        if API_URL:
             handler(json.loads(sys.stdin.read() or "{}"))
     except Exception as e:
         if os.environ.get("MEMORY_HOOK_DEBUG"):
@@ -440,8 +438,8 @@ def main():
     if not args.command:
         parser.print_help()
         return
-    if not API_URL or not API_KEY:
-        print("Error: set MEMORY_API_URL and MEMORY_API_KEY", file=sys.stderr)
+    if not API_URL:
+        print("Error: set MEMORY_API_URL", file=sys.stderr)
         sys.exit(1)
 
     commands = {"context": cmd_context, "remember": cmd_remember, "recall": cmd_recall, "process": cmd_process}

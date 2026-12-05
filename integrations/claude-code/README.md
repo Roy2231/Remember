@@ -11,12 +11,11 @@ Gives Claude Code a long-term memory stored on your own Remember server.
 
 ## Install
 
-1. Run a Remember server and create an API key in its dashboard.
+1. Run a Remember server.
 2. Export the settings in the shell you start Claude Code from:
 
    ```bash
    export MEMORY_API_URL=https://your-remember-server.example.com
-   export MEMORY_API_KEY=mk_live_...
    export MEMORY_USER_ID=my_project      # memories are kept per user id
    ```
 

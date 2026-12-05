@@ -12,7 +12,7 @@ const SOURCES = [
 export default function ImportData() {
     const setup = `cd backend
 export MEMORY_API_URL=${PUBLIC_API_URL}
-export MEMORY_API_KEY=mk_live_...        # from the API keys page`;
+export MEMORY_API_KEY=ak_...             # optional: an agent's key`;
 
     const custom = `# my_remember_plugin.py
 import connectors

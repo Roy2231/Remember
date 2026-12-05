@@ -1,6 +1,5 @@
-import { Link, Navigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { ArrowRight, Boxes, Eye, Plug, ShieldCheck } from 'lucide-react';
-import { useAuth } from '@/lib/auth';
 import Logo from '@/components/Logo';
 import ThemeToggle from '@/components/ThemeToggle';
 import { Card } from '@/components/ui';
@@ -25,16 +24,13 @@ const buttonPrimary = 'inline-flex h-10 items-center gap-2 rounded-md bg-accent 
 const buttonSecondary = 'inline-flex h-10 items-center gap-2 rounded-md border border-line bg-surface px-5 text-sm font-medium hover:bg-sunken';
 
 export default function Landing() {
-    const { user } = useAuth();
-    if (user) return <Navigate to="/overview" replace />;
-
     return (
         <div className="min-h-screen">
             <header className="mx-auto flex max-w-5xl items-center justify-between px-5 py-5 sm:px-8">
                 <Logo />
                 <div className="flex items-center gap-3">
                     <ThemeToggle />
-                    <Link to="/login" className="text-sm font-medium text-muted hover:text-ink">Sign in</Link>
+                    <Link to="/overview" className="text-sm font-medium text-muted hover:text-ink">Open dashboard</Link>
                 </div>
             </header>
 
@@ -50,7 +46,7 @@ export default function Landing() {
                             recalling, and shows its reasoning for every reply.
                         </p>
                         <div className="mt-7 flex flex-wrap gap-3">
-                            <Link to="/signup" className={buttonPrimary}>Get started <ArrowRight size={15} /></Link>
+                            <Link to="/overview" className={buttonPrimary}>Open the dashboard <ArrowRight size={15} /></Link>
                             <a href="https://github.com/Roy2231/remember" className={buttonSecondary}>View on GitHub</a>
                         </div>
                     </div>

@@ -5,7 +5,7 @@
 
 The database and Redis are replaced by in-memory stand-ins, so everything vanishes
 when the process stops. If no LLM is configured, a canned one answers so the
-whole pipeline still runs. Sign in with demo@example.com / demo-password.
+whole pipeline still runs.
 
 Never use this for real data.
 """
@@ -14,9 +14,6 @@ import os
 import re
 
 os.environ["DATABASE_PATH"] = ":memory:"
-os.environ.setdefault("JWT_SECRET", "demo-only-secret-do-not-use-in-production")
-os.environ.setdefault("ADMIN_EMAIL", "demo@example.com")
-os.environ.setdefault("ADMIN_PASSWORD", "demo-password")
 
 import fakeredis  # noqa: E402
 
@@ -66,5 +63,4 @@ server.memory_system = MemorySystem(redis_client=fakeredis.FakeRedis(decode_resp
 
 if __name__ == "__main__":
     import uvicorn
-    print("Sign in with demo@example.com / demo-password")
     uvicorn.run(server.app, host="127.0.0.1", port=int(os.environ.get("PORT", "8001")))

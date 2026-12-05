@@ -5,7 +5,6 @@ import { BACKEND_URL, PUBLIC_API_URL, api } from '@/lib/api';
 import { Badge, Card, CodeBlock, Page, PageHeader, Tabs } from '@/components/ui';
 
 const ENV = `export MEMORY_API_URL=${PUBLIC_API_URL}
-export MEMORY_API_KEY=mk_live_...
 export MEMORY_USER_ID=my_project      # memories are kept per user id`;
 
 const TOOLS = {
@@ -28,7 +27,6 @@ const TOOLS = {
       "args": ["/absolute/path/to/memory_hook.py", "serve"],
       "env": {
         "MEMORY_API_URL": "${PUBLIC_API_URL}",
-        "MEMORY_API_KEY": "mk_live_...",
         "MEMORY_USER_ID": "my_project"
       }
     }
@@ -53,17 +51,17 @@ python memory_hook.py recall` },
         intro: 'Call the API from your own app or agent. Every request names the end user it is about.',
         blocks: [
             { title: 'store memories', code: `curl -X POST ${PUBLIC_API_URL}/api/v1/memories \\
-  -H "X-API-Key: $MEMORY_API_KEY" -H "Content-Type: application/json" \\
+  -H "Content-Type: application/json" \\
   -d '{"user_id": "user_42", "memories": ["Prefers TypeScript"]}'` },
             { title: 'chat with memory', code: `curl -X POST ${PUBLIC_API_URL}/api/v1/chat \\
-  -H "X-API-Key: $MEMORY_API_KEY" -H "Content-Type: application/json" \\
+  -H "Content-Type: application/json" \\
   -d '{"user_id": "user_42", "message": "What should I use for my new project?"}'` },
             { title: 'bring your own model: get context, then report the turn', code: `curl -X POST ${PUBLIC_API_URL}/api/v1/hook/context \\
-  -H "X-API-Key: $MEMORY_API_KEY" -H "Content-Type: application/json" \\
+  -H "Content-Type: application/json" \\
   -d '{"user_id": "user_42", "message": "..."}'
 
 curl -X POST ${PUBLIC_API_URL}/api/v1/hook/process \\
-  -H "X-API-Key: $MEMORY_API_KEY" -H "Content-Type: application/json" \\
+  -H "Content-Type: application/json" \\
   -d '{"user_id": "user_42", "message": "...", "response": "..."}'` },
         ],
     },
@@ -92,7 +90,7 @@ export default function Integrations() {
             <section>
                 <h2 className="mb-1 text-base font-semibold">Connect a tool</h2>
                 <p className="mb-3 text-sm text-muted">
-                    Every option needs an API key — <Link to="/keys" className="font-medium text-accent hover:underline">create one</Link> — and sends prompts and replies to this server.
+                    No key is needed. To use one agent’s memory space, set <code>MEMORY_API_KEY</code> to <Link to="/agents" className="font-medium text-accent hover:underline">that agent’s key</Link>. Every option sends prompts and replies to this server.
                 </p>
                 <Card>
                     <Tabs className="px-3" value={tool} onChange={setTool} tabs={Object.entries(TOOLS).map(([id, t]) => ({ id, label: t.label }))} />

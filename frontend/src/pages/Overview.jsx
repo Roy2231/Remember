@@ -41,7 +41,7 @@ export default function Overview() {
     const steps = [
         { done: hasModel, title: 'Connect a language model', body: hasModel ? `${models.length} model${models.length === 1 ? '' : 's'} available.` : 'Set an API key or a local model in the server’s environment, then restart it.', to: '/integrations', cta: 'How' },
         { done: stats.total_chats > 0, title: 'Try it in the playground', body: 'Chat, then watch what was remembered and why.', to: '/playground', cta: 'Open' },
-        { done: stats.total_api_keys > 0, title: 'Create an API key', body: 'Your app or coding tool uses it to read and write memories.', to: '/keys', cta: 'Create' },
+        { done: stats.total_api_keys > 0, title: 'Create an API key (optional)', body: 'Track usage per app, or use an agent’s key for its own memory space.', to: '/keys', cta: 'Create' },
         { done: stats.total_api_calls > 0, title: 'Make your first API call', body: 'Store a memory or send a chat turn from your own code.', to: '/integrations', cta: 'See examples' },
     ];
     const remaining = steps.filter((s) => !s.done).length;

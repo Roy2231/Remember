@@ -1,12 +1,13 @@
 """Import a dataset into Remember through the V1 API.
 
     cd backend
-    export MEMORY_API_URL=http://localhost:8001 MEMORY_API_KEY=mk_live_...
+    export MEMORY_API_URL=http://localhost:8001
     python -m connectors csv customers.csv --column notes --user-id user_42
     python -m connectors text notes.md --paragraphs --user-id me --dry-run
 
 It talks to the HTTP API, so it works against a local or a deployed server and
-the import obeys the same isolation rules as any other API call.
+the import obeys the same isolation rules as any other API call. Set
+MEMORY_API_KEY to an agent's key to import into that agent's memory space.
 """
 import argparse
 import json
@@ -26,7 +27,7 @@ def post_batch(api_url, api_key, user_id, batch):
     req = urllib.request.Request(
         f"{api_url.rstrip('/')}/api/v1/memories",
         data=json.dumps({"user_id": user_id, "memories": batch}).encode(),
-        headers={"Content-Type": "application/json", "X-API-Key": api_key},
+        headers={"Content-Type": "application/json", **({"X-API-Key": api_key} if api_key else {})},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=60) as resp:
@@ -51,8 +52,8 @@ def run(argv=None, post=post_batch, out=sys.stdout):
     loader = connectors.get_source(args.source)
     if loader is None:
         parser.error(f"unknown source '{args.source}'. Available: {', '.join(sorted(connectors.sources()))}")
-    if not args.dry_run and not (args.api_url and args.api_key):
-        parser.error("set MEMORY_API_URL and MEMORY_API_KEY (or pass --api-url / --api-key)")
+    if not args.dry_run and not args.api_url:
+        parser.error("set MEMORY_API_URL (or pass --api-url)")
 
     read = stored = 0
     batch = []

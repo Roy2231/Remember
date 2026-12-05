@@ -37,7 +37,7 @@ export default function ApiKeys() {
 
     return (
         <Page>
-            <PageHeader title="API keys" description="Keys let your app, scripts and coding tools read and write memories. Send one in the X-API-Key header." />
+            <PageHeader title="API keys" description="Keys are optional. Use them to track usage per app or to switch an app off: a revoked key stops working. Send one in the X-API-Key header." />
 
             <Card className="mb-6 p-5">
                 <form onSubmit={create} className="flex flex-wrap items-end gap-3">
