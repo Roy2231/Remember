@@ -8,7 +8,6 @@ No network, no Redis server, no MongoDB and no LLM key are needed:
 import json
 import os
 import sys
-import types
 from pathlib import Path
 
 import pytest

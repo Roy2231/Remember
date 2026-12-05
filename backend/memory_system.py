@@ -414,9 +414,6 @@ class MemorySystem:
         except redis.RedisError:
             return {uid: 0 for uid in user_ids}
 
-    def get_all_user_ids(self):
-        return sorted({m['user_id'] for m in self._list() if m['user_id']})
-
     # ── Mutations ──────────────────────────────────────────────────
 
     def delete_memory(self, memory_id):

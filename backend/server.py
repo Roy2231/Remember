@@ -24,8 +24,7 @@ import llm  # noqa: E402  (must load after .env)
 from plugins import load_plugins  # noqa: E402
 from memory_system import MemorySystem, MemoryStoreUnavailable, DEFAULT_THRESHOLD  # noqa: E402
 from auth import (  # noqa: E402
-    hash_password, verify_password, create_access_token, create_refresh_token,
-    set_auth_cookies, get_current_user, seed_admin,
+    hash_password, verify_password, create_access_token, get_current_user, seed_admin,
 )
 from benchmark_cases import BENCHMARK_CASES  # noqa: E402
 
@@ -76,7 +75,7 @@ app = FastAPI(title="Remember — AI Memory System", lifespan=lifespan)
 
 
 async def require_user(request: Request):
-    """Dependency: the signed-in dashboard user (Bearer JWT or auth cookie)."""
+    """Dependency: the signed-in dashboard user (Bearer JWT)."""
     return await get_current_user(request, db)
 
 
@@ -87,7 +86,7 @@ private_router = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
 
 
 @app.exception_handler(MemoryStoreUnavailable)
-async def memory_store_unavailable_handler(request: Request, exc: MemoryStoreUnavailable):
+async def memory_store_unavailable_handler(request: Request, _exc: MemoryStoreUnavailable):
     return JSONResponse(status_code=503, content={"detail": "Memory store is temporarily unavailable"})
 
 
@@ -143,15 +142,8 @@ async def list_models():
 
 # ── Auth Endpoints ─────────────────────────────────────────────────
 
-def _auth_response(user_id, email, name, role, picture=None):
-    access = create_access_token(user_id, email)
-    refresh = create_refresh_token(user_id)
-    content = {"id": user_id, "email": email, "name": name, "role": role, "token": access}
-    if picture is not None:
-        content["picture"] = picture
-    resp = JSONResponse(content=content)
-    set_auth_cookies(resp, access, refresh)
-    return resp
+def _auth_response(user_id, email, name, role):
+    return {"id": user_id, "email": email, "name": name, "role": role, "token": create_access_token(user_id, email)}
 
 
 @api_router.post("/auth/register")
@@ -183,16 +175,13 @@ async def login(request: AuthLogin):
     user = await db.auth_users.find_one({"email": email})
     if not user or not verify_password(request.password, user.get("password_hash", "")):
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    user_id = user.get("user_id") or str(user["_id"])
-    return _auth_response(user_id, email, user.get("name", ""), user.get("role", "user"))
+    return _auth_response(str(user["_id"]), email, user.get("name", ""), user.get("role", "user"))
 
 
 @api_router.post("/auth/logout")
-async def logout(request: Request):
-    resp = JSONResponse(content={"success": True})
-    for cookie in ("access_token", "refresh_token", "session_token"):
-        resp.delete_cookie(cookie, path="/")
-    return resp
+async def logout():
+    # Tokens are held by the client, which signs out by discarding its copy.
+    return {"success": True}
 
 
 @api_router.get("/auth/me")

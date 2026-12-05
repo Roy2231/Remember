@@ -22,7 +22,6 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    # Some accounts have no password hash (created by an external sign-in).
     if not plain or not hashed:
         return False
     try:
@@ -40,49 +39,22 @@ def create_access_token(user_id: str, email: str) -> str:
     return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
 
 
-def create_refresh_token(user_id: str) -> str:
-    payload = {
-        "sub": user_id,
-        "exp": datetime.now(timezone.utc) + timedelta(days=7),
-        "type": "refresh",
-    }
-    return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
-
-
-def set_auth_cookies(response, access_token, refresh_token):
-    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=True, samesite="none", max_age=3600, path="/")
-    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=True, samesite="none", max_age=604800, path="/")
-
-
 async def get_current_user(request: Request, db):
-    """The signed-in user, from the Bearer token or the access_token cookie."""
-    token = None
+    """The signed-in user, from the Bearer token in the Authorization header."""
     auth_header = request.headers.get("Authorization", "")
-    if auth_header.startswith("Bearer "):
-        token = auth_header[7:]
-
-    if not token:
-        token = request.cookies.get("access_token")
-
+    token = auth_header[7:] if auth_header.startswith("Bearer ") else ""
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
-    # Try JWT decode
     try:
         payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
         if payload.get("type") != "access":
             raise HTTPException(status_code=401, detail="Invalid token type")
         sub = payload.get("sub") or ""
-        # Accounts are keyed by ObjectId; older externally-created ones carry a "user_..." id.
-        user = None
-        if ObjectId.is_valid(sub):
-            user = await db.auth_users.find_one({"_id": ObjectId(sub)})
-        if not user:
-            user = await db.auth_users.find_one({"user_id": payload["sub"]}, {"_id": 0})
+        user = await db.auth_users.find_one({"_id": ObjectId(sub)}) if ObjectId.is_valid(sub) else None
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
-        uid = user.get("user_id", str(user.get("_id", "")))
-        return {"id": uid, "email": user["email"], "name": user.get("name", ""), "role": user.get("role", "user"), "picture": user.get("picture", "")}
+        return {"id": str(user["_id"]), "email": user["email"], "name": user.get("name", ""), "role": user.get("role", "user")}
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
     except jwt.InvalidTokenError:
