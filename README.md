@@ -72,7 +72,8 @@ listed below) before starting `demo.py`.
 
 ### Backend
 
-Requires Python 3.11 or newer, MongoDB and Redis.
+Requires Python 3.11 or newer and Redis. Accounts, agents, keys and traces are
+kept in a SQLite file, which needs no setup.
 
 ```bash
 cd backend
@@ -85,8 +86,6 @@ uvicorn server:app --port 8001
 
 | Variable | Purpose |
 | --- | --- |
-| `MONGO_URL` | MongoDB connection string |
-| `DB_NAME` | Database name |
 | `JWT_SECRET` | Long random string used to sign login tokens |
 
 **Language model (set at least one)**
@@ -102,6 +101,7 @@ uvicorn server:app --port 8001
 
 | Variable | Purpose |
 | --- | --- |
+| `DATABASE_PATH` | SQLite file to use. Defaults to `backend/remember.db`, created on first run |
 | `REDIS_URL` | Defaults to `redis://localhost:6379/0` |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Creates an admin account at startup. Skipped if no password is set |
 | `CORS_ORIGINS` | Comma-separated allowed origins. Defaults to `*` |
@@ -183,6 +183,7 @@ backend/
   connectors/            Data-source connectors and the import CLI
   plugins.py             Loads third-party plugins
   auth.py                Email and password sign-in (JWT)
+  store.py               SQLite document store for accounts, agents, keys and traces
   demo.py                Runs everything in memory, no services needed
   benchmark_cases.py     Benchmark fixtures
   static/memory_hook.py  Downloadable CLI and MCP server
@@ -200,7 +201,7 @@ pip install -r backend/requirements-dev.txt
 pytest backend/tests
 ```
 
-The suite runs the real app against in-memory MongoDB and Redis with a scripted
+The suite runs the real app against an in-memory database and Redis with a scripted
 LLM, so it needs no services and no API key.
 
 ## Known limits

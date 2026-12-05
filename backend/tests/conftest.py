@@ -1,6 +1,6 @@
-"""Test harness: runs the real FastAPI app against in-memory Mongo + Redis and a fake LLM.
+"""Test harness: runs the real FastAPI app against an in-memory database and Redis and a fake LLM.
 
-No network, no Redis server, no MongoDB and no LLM key are needed:
+No network, no Redis server, no database server and no LLM key are needed:
 
     pip install -r requirements-dev.txt
     pytest backend/tests
@@ -16,8 +16,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
 os.environ.update({
-    "MONGO_URL": "mongodb://localhost:27017",
-    "DB_NAME": "remember_test",
+    "DATABASE_PATH": ":memory:",
     "JWT_SECRET": "test-secret-test-secret-test-secret-123",
     "ADMIN_EMAIL": "admin@example.com",
     "ADMIN_PASSWORD": "admin-test-password",
@@ -76,13 +75,10 @@ for _vendor in ("openai", "anthropic", "gemini"):
     llm.register_provider(FakeProvider(_vendor))
 
 import fakeredis  # noqa: E402
-import motor.motor_asyncio  # noqa: E402
-from mongomock_motor import AsyncMongoMockClient  # noqa: E402
-
-motor.motor_asyncio.AsyncIOMotorClient = AsyncMongoMockClient
 
 import server  # noqa: E402
 from memory_system import MemorySystem  # noqa: E402
+from store import Database  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 
@@ -95,8 +91,7 @@ def llm():
 @pytest.fixture
 def client(llm):
     """A TestClient on a completely fresh database and memory store."""
-    server.client = AsyncMongoMockClient()
-    server.db = server.client[os.environ["DB_NAME"]]
+    server.db = Database()
     server.memory_system = MemorySystem(redis_client=fakeredis.FakeRedis(decode_responses=True))
     with TestClient(server.app) as c:
         yield c

@@ -4,7 +4,6 @@ import jwt
 import logging
 from datetime import datetime, timezone, timedelta
 from fastapi import HTTPException, Request
-from bson import ObjectId
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +50,7 @@ async def get_current_user(request: Request, db):
         if payload.get("type") != "access":
             raise HTTPException(status_code=401, detail="Invalid token type")
         sub = payload.get("sub") or ""
-        user = await db.auth_users.find_one({"_id": ObjectId(sub)}) if ObjectId.is_valid(sub) else None
+        user = await db.auth_users.find_one({"_id": sub}) if sub else None
         if not user:
             raise HTTPException(status_code=401, detail="User not found")
         return {"id": str(user["_id"]), "email": user["email"], "name": user.get("name", ""), "role": user.get("role", "user")}

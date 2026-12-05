@@ -48,7 +48,7 @@ def test_account_without_password_cannot_log_in(client):
     """An account with no password hash gets a clean 401 on password login, not a crash."""
     import asyncio
     asyncio.run(server.db.auth_users.insert_one(
-        {"user_id": "user_abc", "email": "ext@example.com", "name": "E", "password_hash": ""}))
+        {"email": "ext@example.com", "name": "E", "password_hash": ""}))
     assert client.post("/api/auth/login", json={"email": "ext@example.com", "password": "x"}).status_code == 401
     assert client.get("/api/auth/google/callback", params={"session_id": "abc"}).status_code == 404
 

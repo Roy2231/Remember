@@ -1,6 +1,5 @@
 # Runtime packages plus what the test suite needs (pytest backend/tests).
-# The tests stub the LLM and use in-memory Mongo/Redis, so nothing else has to be running.
+# The tests stub the LLM and use an in-memory database and Redis, so nothing else has to be running.
 -r requirements.txt
 pytest
 fakeredis
-mongomock-motor

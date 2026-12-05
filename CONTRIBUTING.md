@@ -12,7 +12,7 @@ pip install -r backend/requirements-dev.txt
 pytest backend/tests
 ```
 
-The tests use in-memory MongoDB and Redis and a scripted LLM, so they need no
+The tests use an in-memory database and Redis and a scripted LLM, so they need no
 services and no API keys.
 
 To see your change in the app without installing anything else:

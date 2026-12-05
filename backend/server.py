@@ -3,8 +3,6 @@ from fastapi import FastAPI, APIRouter, HTTPException, Request, Depends
 from fastapi.responses import JSONResponse, PlainTextResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-from pymongo.errors import DuplicateKeyError
 import os
 import re
 import hashlib
@@ -27,6 +25,7 @@ from auth import (  # noqa: E402
     hash_password, verify_password, create_access_token, get_current_user, seed_admin,
 )
 from benchmark_cases import BENCHMARK_CASES  # noqa: E402
+from store import Database, DuplicateKeyError  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -34,9 +33,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+# Accounts, agents, keys, sessions and traces: one SQLite file, no server to run.
+db = Database(os.environ.get("DATABASE_PATH") or ROOT_DIR / "remember.db")
 
 memory_system = MemorySystem()
 load_plugins()
@@ -62,13 +60,12 @@ async def lifespan(app: FastAPI):
         await db.api_keys.create_index("key")
         await db.sessions.create_index("id")
         await db.executions.create_index("id")
-        await db.chat_messages.create_index([("session_id", 1), ("timestamp", 1)])
+        await db.chat_messages.create_index(["session_id", "timestamp"])
         await db.users.create_index("user_id")
         await db.agents.create_index("owner_id")
     except Exception as e:
         logger.warning(f"Could not create indexes: {e}")
     yield
-    client.close()
 
 
 app = FastAPI(title="Remember — AI Memory System", lifespan=lifespan)
@@ -675,8 +672,6 @@ async def v1_get_user_memories(user_id: str, key_doc: dict = Depends(validate_ap
 
 @private_router.get("/dashboard/stats")
 async def dashboard_stats():
-    usage_result = await db.api_keys.aggregate(
-        [{"$group": {"_id": None, "total": {"$sum": "$usage_count"}}}]).to_list(1)
     return {
         "total_users": await db.users.count_documents({}),
         "total_memories": memory_system.count_memories(),
@@ -684,7 +679,7 @@ async def dashboard_stats():
         "total_chats": await db.chat_messages.count_documents({}),
         "total_executions": await db.executions.count_documents({}),
         "total_api_keys": await db.api_keys.count_documents({"active": True}),
-        "total_api_calls": usage_result[0]["total"] if usage_result else 0,
+        "total_api_calls": await db.api_keys.sum("usage_count"),
     }
 
 
@@ -692,8 +687,7 @@ async def dashboard_stats():
 async def dashboard_users(search: Optional[str] = None):
     query = {}
     if search:
-        # Escape so user input is matched literally, not run as a regex.
-        query["user_id"] = {"$regex": re.escape(search), "$options": "i"}
+        query["user_id"] = {"$contains": search}
     users = await db.users.find(query, {"_id": 0}).sort("last_seen", -1).to_list(200)
     # Enrich with live memory counts from Redis (single round trip)
     counts = memory_system.count_memories_for_users([u.get("user_id", "") for u in users])

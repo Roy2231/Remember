@@ -3,7 +3,7 @@
     pip install -r requirements-dev.txt
     python demo.py            # API on http://localhost:8001
 
-MongoDB and Redis are replaced by in-memory stand-ins, so everything vanishes
+The database and Redis are replaced by in-memory stand-ins, so everything vanishes
 when the process stops. If no LLM is configured, a canned one answers so the
 whole pipeline still runs. Sign in with demo@example.com / demo-password.
 
@@ -13,17 +13,12 @@ import json
 import os
 import re
 
-os.environ.setdefault("MONGO_URL", "mongodb://in-memory")
-os.environ.setdefault("DB_NAME", "remember_demo")
+os.environ["DATABASE_PATH"] = ":memory:"
 os.environ.setdefault("JWT_SECRET", "demo-only-secret-do-not-use-in-production")
 os.environ.setdefault("ADMIN_EMAIL", "demo@example.com")
 os.environ.setdefault("ADMIN_PASSWORD", "demo-password")
 
 import fakeredis  # noqa: E402
-import motor.motor_asyncio  # noqa: E402
-from mongomock_motor import AsyncMongoMockClient  # noqa: E402
-
-motor.motor_asyncio.AsyncIOMotorClient = AsyncMongoMockClient
 
 import llm  # noqa: E402
 import server  # noqa: E402

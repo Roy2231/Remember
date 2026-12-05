@@ -98,3 +98,8 @@ credentials.json
 *.key
 .credentials
 .pytest_cache/
+
+# Local SQLite database
+*.db
+*.db-wal
+*.db-shm
