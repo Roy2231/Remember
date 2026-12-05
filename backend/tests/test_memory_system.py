@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-import redis
+import sqlite3
 
 from memory_system import MemoryStoreUnavailable, MemorySystem, _parse_llm_json
 
@@ -54,7 +54,7 @@ def test_inactive_memories_are_not_retrieved(memory):
 def test_delete_removes_every_index_entry(memory):
     mid = run(memory.store_memories(["Fact"], user_id="u", agent_id="a"))[0]["id"]
     assert memory.delete_memory(mid) is True
-    r = memory.redis_client
+    r = memory.store
     assert r.scard("memories") == r.scard("user:u:memories") == r.scard("agent:a:memories") == 0
     assert memory.delete_memory(mid) is False
 
@@ -113,17 +113,42 @@ def test_scoring_runs_concurrently_and_survives_failures(memory, llm):
     assert sorted(m["relevance"] for m in scored) == [0.3] + [0.8] * 7
 
 
-class _DownRedis:
-    """A Redis client whose server has gone away."""
+def test_memories_survive_a_restart(tmp_path):
+    from memory_store import MemoryStore
+    path = tmp_path / "remember.db"
+    first = MemorySystem(store=MemoryStore(path))
+    mid = run(first.store_memories(["Prefers tea"], user_id="u"))[0]["id"]
+    first.update_feedback(mid, 0.9)
+    first.store.close()
+
+    again = MemorySystem(store=MemoryStore(path))
+    assert [m["text"] for m in again.get_memories_for_user("u")] == ["Prefers tea"]
+    assert again.get_memory(mid)["feedback"] == 0.9
+    assert again.count_memories() == 1
+
+
+def test_pipeline_is_all_or_nothing():
+    from memory_store import MemoryStore
+    store = MemoryStore()
+    pipe = store.pipeline()
+    pipe.hset("memory:1", mapping={"text": "kept?"})
+    pipe.hincrby("memory:1", "text")  # not a number, so this fails
+    with pytest.raises(ValueError):
+        pipe.execute()
+    assert store.hgetall("memory:1") == {}
+
+
+class _BrokenStore:
+    """A store whose file can no longer be read or written."""
 
     def __getattr__(self, name):
         def fail(*args, **kwargs):
-            raise redis.ConnectionError("redis is down")
+            raise sqlite3.OperationalError("disk I/O error")
         return fail
 
 
-def test_redis_down_degrades_gracefully():
-    memory = MemorySystem(redis_client=_DownRedis())
+def test_broken_store_degrades_gracefully():
+    memory = MemorySystem(store=_BrokenStore())
     assert memory.get_all_memories() == []
     assert memory.get_memories_for_user("u") == []
     assert memory.count_memories() == 0

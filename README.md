@@ -49,12 +49,12 @@ relevance.
 | **Plugins** | Add providers and connectors from your own Python package. No fork needed. [Guide](docs/extending.md#packaging-a-plugin) |
 
 Nothing here calls home. There is no hosted service, no telemetry and no
-third-party script. Sign-in is optional and uses your own GitHub OAuth app.
-Your memories live in your own database.
+third-party script. Everything is stored in one file on the machine that runs
+it. Sign-in is optional and uses your own GitHub OAuth app.
 
 ## Try it in two minutes
 
-You need Python and Node, and nothing else. No database, no Redis, no API key.
+You need Python and Node, and nothing else. No database server and no API key.
 Everything runs in memory with a canned stand-in LLM and is gone when you stop it.
 
 ```bash
@@ -71,8 +71,8 @@ listed below) before starting `demo.py`.
 
 ### Backend
 
-Requires Python 3.11 or newer and Redis. Agents, keys and traces are
-kept in a SQLite file, which needs no setup.
+Requires Python 3.11 or newer, and nothing else. There is no database server
+to install.
 
 ```bash
 cd backend
@@ -94,13 +94,9 @@ uvicorn server:app --port 8001
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_PATH` | SQLite file to use. Defaults to `backend/remember.db`, created on first run |
-| `REDIS_URL` | Defaults to `redis://localhost:6379/0` |
+| `DATABASE_PATH` | The file that holds all data. Defaults to `backend/remember.db`, created on first run |
 | `CORS_ORIGINS` | Comma-separated allowed origins. Defaults to `*` |
 | `REMEMBER_PLUGINS` | Comma-separated Python modules to load at startup |
-
-If Redis is unreachable the app keeps serving: reads return empty and writes
-answer `503`.
 
 ### Frontend
 
@@ -145,6 +141,22 @@ curl -X POST $URL/api/v1/chat -H "Content-Type: application/json" \
 The last three let you keep your own model and chat loop: ask for context before
 you call your model, then report the finished turn afterwards.
 
+## Where your data lives
+
+Everything Remember stores (memories, agents, API keys, chat history and
+traces) is in a single SQLite file on the machine that runs it:
+`backend/remember.db`, or wherever `DATABASE_PATH` points. Nothing is sent to
+the authors of Remember or to any hosted service, and the server listens only on
+your own machine (`127.0.0.1`) unless you start it with another `--host`.
+
+- **Back up or move** your data by copying that file while the server is stopped.
+- **Erase** everything by deleting it.
+
+One thing does leave the machine: the text sent to your language model. With a
+hosted model (OpenAI, Anthropic, Gemini), each message and the memories being
+scored go to that provider. To keep everything on your device, use a local
+model through [Ollama](docs/extending.md#llm-providers).
+
 ## Sign-in
 
 Out of the box Remember has no sign-in: anyone who can reach the server can open
@@ -184,12 +196,13 @@ asks for no access to repositories or email and does not keep GitHub's token.
 ```
 backend/
   server.py              FastAPI routes and the shared memory pipeline
-  memory_system.py       Redis memory store, scoring, prompts
+  memory_system.py       The memory pipeline: retrieval, scoring, prompts
+  memory_store.py        Where memories are kept (local SQLite file)
   llm/                   Pluggable LLM providers
   connectors/            Data-source connectors and the import CLI
   plugins.py             Loads third-party plugins
   auth.py                Optional sign-in with GitHub
-  store.py               SQLite document store for agents, keys and traces
+  store.py               Local SQLite store for agents, keys and traces
   demo.py                Runs everything in memory, no services needed
   benchmark_cases.py     Benchmark fixtures
   static/memory_hook.py  Downloadable CLI and MCP server
@@ -207,7 +220,7 @@ pip install -r backend/requirements-dev.txt
 pytest backend/tests
 ```
 
-The suite runs the real app against an in-memory database and Redis with a scripted
+The suite runs the real app against an in-memory database with a scripted
 LLM, so it needs no services and no API key.
 
 ## Known limits
@@ -215,7 +228,8 @@ LLM, so it needs no services and no API key.
 - Signed-in users share one workspace: agents, keys and playground sessions are
   not separated per person.
 - Retrieval is keyword overlap, standing in for a real vector search.
-- The memory store is Redis only. It is not yet pluggable.
+- One server process at a time. The local file store is not meant to be shared
+  between several machines.
 
 ## Contributing
 

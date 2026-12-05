@@ -1,16 +1,14 @@
 import os
 import re
 import json
-import time
-import socket
 import uuid
 import math
 import asyncio
-import redis
 import logging
 from datetime import datetime, timezone
 
 import llm
+from memory_store import MemoryStore, StoreError
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +29,7 @@ _WORD_RE = re.compile(r"[a-z0-9']+")
 
 
 class MemoryStoreUnavailable(Exception):
-    """Raised when a write is attempted while Redis is unreachable."""
+    """Raised when a memory could not be written to the local store."""
 
 
 def _tokenize(text):
@@ -60,20 +58,12 @@ def _clamp01(value, default=0.5):
 
 
 class MemorySystem:
-    def __init__(self, redis_client=None):
-        # An injected client (tests) is assumed healthy and skips the socket probe.
-        self._injected = redis_client is not None
-        if redis_client is not None:
-            self.redis_client = redis_client
-        else:
-            redis_url = os.environ.get('REDIS_URL', 'redis://localhost:6379/0')
-            self.redis_client = redis.Redis.from_url(
-                redis_url, decode_responses=True,
-                socket_connect_timeout=0.3, socket_timeout=0.3, retry_on_timeout=False,
-            )
-        # Cache redis health for short intervals to avoid per-call latency when redis is down
-        self._redis_health_cache = {"ok": None, "checked_at": 0.0}
-        self._redis_health_ttl = 15.0  # seconds
+    def __init__(self, store=None):
+        """``store`` defaults to the local SQLite file named by DATABASE_PATH."""
+        if store is None:
+            default_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "remember.db")
+            store = MemoryStore(os.environ.get("DATABASE_PATH") or default_path)
+        self.store = store
 
     # ── LLM helpers ────────────────────────────────────────────────
 
@@ -81,44 +71,14 @@ class MemorySystem:
         """Single seam for every LLM call; routed through the pluggable ``llm`` layer."""
         return await llm.complete(system=system, prompt=prompt, model=model, purpose=purpose)
 
-    # ── Redis health ───────────────────────────────────────────────
-
-    def _redis_ok(self):
-        if self._injected:
-            return True
-        now = time.monotonic()
-        cache = self._redis_health_cache
-        # Use cached result if still fresh
-        if cache["ok"] is not None and (now - cache["checked_at"]) < self._redis_health_ttl:
-            return cache["ok"]
-        # Use raw socket with strict timeout — redis-py's socket_connect_timeout
-        # is unreliable in containerized envs when the kernel returns EADDRNOTAVAIL.
-        kwargs = self.redis_client.connection_pool.connection_kwargs
-        host = kwargs.get('host', 'localhost')
-        port = int(kwargs.get('port', 6379))
-        ok = False
-        try:
-            with socket.create_connection((host, port), timeout=0.2):
-                ok = True
-        except Exception:
-            ok = False
-        cache["ok"] = ok
-        cache["checked_at"] = now
-        # If redis is down, extend TTL so we don't keep retrying
-        self._redis_health_ttl = 15.0 if ok else 30.0
-        return ok
-
-    def _invalidate_redis_health(self):
-        self._redis_health_cache = {"ok": None, "checked_at": 0.0}
-
     # ── Low-level reads ────────────────────────────────────────────
 
     def _fetch_many(self, memory_ids):
-        """Fetch many memory hashes in a single round trip. Returns [(id, data)]."""
+        """Fetch many memory records in one transaction. Returns [(id, data)]."""
         ids = list(memory_ids)
         if not ids:
             return []
-        pipe = self.redis_client.pipeline(transaction=False)
+        pipe = self.store.pipeline()
         for mid in ids:
             pipe.hgetall(f'memory:{mid}')
         return [(mid, data) for mid, data in zip(ids, pipe.execute()) if data]
@@ -129,7 +89,7 @@ class MemorySystem:
         With a user_id the scope is that user's memories (narrowed to one agent if
         given). Without one it falls back to the agent, the session, or everything.
         """
-        r = self.redis_client
+        r = self.store
         if user_id:
             return r.smembers(f'user:{user_id}:memories')
         if agent_id:
@@ -166,13 +126,10 @@ class MemorySystem:
         }
 
     def _list(self, **scope):
-        if not self._redis_ok():
-            return []
         try:
             rows = self._load_scope(**scope)
-        except redis.RedisError as e:
-            logger.warning(f"Redis read failed: {e}")
-            self._invalidate_redis_health()
+        except StoreError as e:
+            logger.warning(f"Memory store read failed: {e}")
             return []
         memories = [self._parse_memory(mid, data) for mid, data in rows]
         memories.sort(key=lambda m: m['created_at'], reverse=True)
@@ -186,13 +143,10 @@ class MemorySystem:
         Always pass a scope. A V1 caller must pass user_id so one end user can never
         be served another user's memories; the playground passes playground_only.
         """
-        if not self._redis_ok():
-            return []
         try:
             rows = self._load_scope(user_id=user_id, agent_id=agent_id, playground_only=playground_only)
-        except redis.RedisError as e:
-            logger.warning(f"Redis read failed: {e}")
-            self._invalidate_redis_health()
+        except StoreError as e:
+            logger.warning(f"Memory store read failed: {e}")
             return []
 
         query_words = _tokenize(query)
@@ -261,18 +215,18 @@ class MemorySystem:
         return passed, filtered_out
 
     def persist_scores(self, memories):
-        """Write relevance / final_score computed during a chat back to Redis (best effort)."""
-        if not memories or not self._redis_ok():
+        """Write relevance / final_score computed during a chat back to the store (best effort)."""
+        if not memories:
             return
         try:
-            pipe = self.redis_client.pipeline(transaction=False)
+            pipe = self.store.pipeline()
             for mem in memories:
                 fields = {'relevance': str(round(mem.get('relevance', 0.5), 4))}
                 if 'final_score' in mem:
                     fields['final_score'] = str(round(mem['final_score'], 4))
                 pipe.hset(f'memory:{mem["id"]}', mapping=fields)
             pipe.execute()
-        except redis.RedisError as e:
+        except StoreError as e:
             logger.warning(f"Could not persist scores: {e}")
 
     async def generate_response(self, query, memories, chat_history=None, model=None):
@@ -324,9 +278,6 @@ class MemorySystem:
                 texts.append(text)
         if not texts:
             return []
-        if not self._redis_ok():
-            raise MemoryStoreUnavailable("Memory store (Redis) is unavailable")
-
         try:
             scope = {'user_id': user_id, 'agent_id': agent_id, 'session_id': session_id}
             if any(scope.values()):
@@ -335,7 +286,7 @@ class MemorySystem:
 
             stored = []
             now = datetime.now(timezone.utc).isoformat()
-            pipe = self.redis_client.pipeline()
+            pipe = self.store.pipeline()
             for text in texts:
                 mid = str(uuid.uuid4())
                 mapping = {
@@ -366,9 +317,8 @@ class MemorySystem:
                 stored.append({'id': mid, 'text': text})
             pipe.execute()
             return stored
-        except redis.RedisError as e:
-            self._invalidate_redis_health()
-            raise MemoryStoreUnavailable(f"Memory store (Redis) error: {e}") from e
+        except StoreError as e:
+            raise MemoryStoreUnavailable(f"Memory store error: {e}") from e
 
     # ── Queries ────────────────────────────────────────────────────
 
@@ -385,33 +335,29 @@ class MemorySystem:
         return self._list(session_id=session_id)
 
     def get_memory(self, memory_id):
-        if not self._redis_ok():
-            return None
         try:
-            data = self.redis_client.hgetall(f'memory:{memory_id}')
-        except redis.RedisError:
+            data = self.store.hgetall(f'memory:{memory_id}')
+        except StoreError:
             return None
         return self._parse_memory(memory_id, data) if data else None
 
     def count_memories(self):
-        if not self._redis_ok():
-            return 0
         try:
-            return self.redis_client.scard('memories')
-        except redis.RedisError:
+            return self.store.scard('memories')
+        except StoreError:
             return 0
 
     def count_memories_for_users(self, user_ids):
         """{user_id: memory count} for many users in one round trip."""
         user_ids = list(user_ids)
-        if not user_ids or not self._redis_ok():
+        if not user_ids:
             return {uid: 0 for uid in user_ids}
         try:
-            pipe = self.redis_client.pipeline(transaction=False)
+            pipe = self.store.pipeline()
             for uid in user_ids:
                 pipe.scard(f'user:{uid}:memories')
             return dict(zip(user_ids, pipe.execute()))
-        except redis.RedisError:
+        except StoreError:
             return {uid: 0 for uid in user_ids}
 
     # ── Mutations ──────────────────────────────────────────────────
@@ -419,8 +365,8 @@ class MemorySystem:
     def delete_memory(self, memory_id):
         """Delete a memory and every index entry pointing at it. Returns False if it did not exist."""
         try:
-            data = self.redis_client.hgetall(f'memory:{memory_id}')
-            pipe = self.redis_client.pipeline()
+            data = self.store.hgetall(f'memory:{memory_id}')
+            pipe = self.store.pipeline()
             pipe.delete(f'memory:{memory_id}')
             pipe.srem('memories', memory_id)
             for field, prefix in (('user_id', 'user'), ('agent_id', 'agent'), ('session_id', 'session')):
@@ -428,20 +374,20 @@ class MemorySystem:
                     pipe.srem(f'{prefix}:{data[field]}:memories', memory_id)
             pipe.execute()
             return bool(data)
-        except redis.RedisError as e:
+        except StoreError as e:
             logger.warning(f"Could not delete memory {memory_id}: {e}")
             return False
 
     def toggle_memory(self, memory_id):
         """Flip a memory's active flag. Returns the new state, or None if it does not exist."""
         try:
-            current = self.redis_client.hget(f'memory:{memory_id}', 'active')
+            current = self.store.hget(f'memory:{memory_id}', 'active')
             if current is None:
                 return None
             new_val = 'false' if current == 'true' else 'true'
-            self.redis_client.hset(f'memory:{memory_id}', 'active', new_val)
+            self.store.hset(f'memory:{memory_id}', 'active', new_val)
             return new_val == 'true'
-        except redis.RedisError as e:
+        except StoreError as e:
             logger.warning(f"Could not toggle memory {memory_id}: {e}")
             return None
 
@@ -449,7 +395,7 @@ class MemorySystem:
         """Set a memory's feedback score and refresh its final score. Returns False if missing."""
         feedback_score = _clamp01(feedback_score)
         try:
-            data = self.redis_client.hgetall(f'memory:{memory_id}')
+            data = self.store.hgetall(f'memory:{memory_id}')
             if not data:
                 return False
             final = self.compute_final_score({
@@ -458,11 +404,11 @@ class MemorySystem:
                 'frequency': float(data.get('frequency', 0.1)),
                 'feedback': feedback_score,
             }, weights)
-            self.redis_client.hset(f'memory:{memory_id}', mapping={
+            self.store.hset(f'memory:{memory_id}', mapping={
                 'feedback': str(feedback_score), 'final_score': str(final),
             })
             return True
-        except redis.RedisError as e:
+        except StoreError as e:
             logger.warning(f"Could not update feedback for {memory_id}: {e}")
             return False
 
@@ -473,16 +419,16 @@ class MemorySystem:
         ages another user's memories.
         """
         used = set(memory_ids)
-        if not used or not self._redis_ok():
+        if not used:
             return
         try:
-            r = self.redis_client
-            pipe = r.pipeline(transaction=False)
+            r = self.store
+            pipe = r.pipeline()
             for mid in used:
                 pipe.hincrby(f'memory:{mid}', 'usage_count', 1)
             counts = dict(zip(used, pipe.execute()))
 
-            pipe = r.pipeline(transaction=False)
+            pipe = r.pipeline()
             for mid, usage in counts.items():
                 freq_score = min(math.log(int(usage) + 1) / 5, 1.0)
                 pipe.hset(f'memory:{mid}', mapping={'frequency': str(round(freq_score, 3)), 'recency': '1.0'})
@@ -492,5 +438,5 @@ class MemorySystem:
                 current = float(data.get('recency') or 0.5)
                 pipe.hset(f'memory:{mid}', 'recency', str(round(max(current * RECENCY_DECAY, 0.01), 3)))
             pipe.execute()
-        except redis.RedisError as e:
+        except StoreError as e:
             logger.warning(f"Could not update memory usage: {e}")

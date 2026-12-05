@@ -609,7 +609,7 @@ async def dashboard_users(search: Optional[str] = None):
     if search:
         query["user_id"] = {"$contains": search}
     users = await db.users.find(query, {"_id": 0}).sort("last_seen", -1).to_list(200)
-    # Enrich with live memory counts from Redis (single round trip)
+    # Enrich with live memory counts
     counts = memory_system.count_memories_for_users([u.get("user_id", "") for u in users])
     for u in users:
         u["memory_count"] = counts.get(u.get("user_id", ""), 0)

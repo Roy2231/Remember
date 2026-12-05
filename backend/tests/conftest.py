@@ -1,6 +1,6 @@
-"""Test harness: runs the real FastAPI app against an in-memory database and Redis and a fake LLM.
+"""Test harness: runs the real FastAPI app against an in-memory database and a fake LLM.
 
-No network, no Redis server, no database server and no LLM key are needed:
+No network, no database server and no LLM key are needed:
 
     pip install -r requirements-dev.txt
     pytest backend/tests
@@ -70,7 +70,6 @@ class FakeProvider(llm.LLMProvider):
 for _vendor in ("openai", "anthropic", "gemini"):
     llm.register_provider(FakeProvider(_vendor))
 
-import fakeredis  # noqa: E402
 
 import server  # noqa: E402
 from memory_system import MemorySystem  # noqa: E402
@@ -88,14 +87,14 @@ def llm():
 def client(llm):
     """A TestClient on a completely fresh database and memory store."""
     server.db = Database()
-    server.memory_system = MemorySystem(redis_client=fakeredis.FakeRedis(decode_responses=True))
+    server.memory_system = MemorySystem()
     with TestClient(server.app) as c:
         yield c
 
 
 @pytest.fixture
 def memory():
-    return MemorySystem(redis_client=fakeredis.FakeRedis(decode_responses=True))
+    return MemorySystem()
 
 
 @pytest.fixture

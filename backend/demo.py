@@ -3,7 +3,7 @@
     pip install -r requirements-dev.txt
     python demo.py            # API on http://localhost:8001
 
-The database and Redis are replaced by in-memory stand-ins, so everything vanishes
+The database is kept in memory instead of in a file, so everything vanishes
 when the process stops. If no LLM is configured, a canned one answers so the
 whole pipeline still runs.
 
@@ -15,11 +15,9 @@ import re
 
 os.environ["DATABASE_PATH"] = ":memory:"
 
-import fakeredis  # noqa: E402
 
 import llm  # noqa: E402
 import server  # noqa: E402
-from memory_system import MemorySystem  # noqa: E402
 
 _WORDS = re.compile(r"[a-z0-9']+")
 _STOP = {"the", "a", "an", "is", "are", "i", "my", "to", "of", "and", "what", "do", "you", "in", "for", "me", "it"}
@@ -59,7 +57,6 @@ if not llm.available_models():
     llm.register_provider(DemoProvider())
     print("No LLM configured: using the canned demo LLM.")
 
-server.memory_system = MemorySystem(redis_client=fakeredis.FakeRedis(decode_responses=True))
 
 if __name__ == "__main__":
     import uvicorn
