@@ -1,9 +1,10 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, APIRouter, HTTPException, Request, Depends
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 import os
+from urllib.parse import quote
 import re
 import logging
 import uuid
@@ -21,6 +22,7 @@ import llm  # noqa: E402  (must load after .env)
 from plugins import load_plugins  # noqa: E402
 from memory_system import MemorySystem, MemoryStoreUnavailable, DEFAULT_THRESHOLD  # noqa: E402
 from benchmark_cases import BENCHMARK_CASES  # noqa: E402
+import auth  # noqa: E402
 from store import Database  # noqa: E402
 
 logging.basicConfig(
@@ -45,12 +47,14 @@ def now_iso():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    auth.warn_if_open_to_everyone()
     try:
         await db.api_keys.create_index("key")
         await db.sessions.create_index("id")
         await db.executions.create_index("id")
         await db.chat_messages.create_index(["session_id", "timestamp"])
         await db.users.create_index("user_id")
+        await db.auth_sessions.create_index("token_hash")
     except Exception as e:
         logger.warning(f"Could not create indexes: {e}")
     yield
@@ -59,9 +63,20 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Remember — AI Memory System", lifespan=lifespan)
 
 
-# There are no accounts: whoever can reach this server can use the dashboard, so run it
-# on your own machine or behind your own access control. The V1 routes check an API key.
-api_router = APIRouter(prefix="/api")
+# Routes that never need a sign-in. The V1 routes check an API key instead.
+PUBLIC_PATHS = ("/api/", "/api/models")
+PUBLIC_PREFIXES = ("/api/auth/", "/api/v1/")
+
+
+async def require_user(request: Request):
+    """Dependency for every route: a signed-in GitHub user, when sign-in is switched on."""
+    path = request.url.path
+    if not auth.enabled() or path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES):
+        return None
+    return await auth.current_user(request, db)
+
+
+api_router = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
 
 
 @app.exception_handler(MemoryStoreUnavailable)
@@ -106,6 +121,52 @@ async def list_models():
     """List the models that are usable with the providers configured on this server."""
     default = llm.default_extractor_model()
     return [{"id": k, **v, "default": k == default} for k, v in llm.available_models().items()]
+
+
+# ── Sign-in with GitHub (optional, see auth.py) ────────────────────
+
+def _back_to_site(fragment):
+    return RedirectResponse(os.environ.get("FRONTEND_URL", "").rstrip("/") + "/login#" + fragment, status_code=302)
+
+
+@api_router.get("/auth/config")
+async def auth_config():
+    return {"enabled": auth.enabled(), "provider": "github" if auth.enabled() else None}
+
+
+@api_router.get("/auth/github/login")
+async def github_login():
+    if not auth.enabled():
+        raise HTTPException(status_code=404, detail="Sign-in is not switched on for this server")
+    return RedirectResponse(await auth.start_login(db), status_code=302)
+
+
+@api_router.get("/auth/github/callback")
+async def github_callback(code: str = "", state: str = ""):
+    if not auth.enabled():
+        raise HTTPException(status_code=404, detail="Sign-in is not switched on for this server")
+    try:
+        token = await auth.finish_login(db, code, state)
+    except auth.SignInError as e:
+        return _back_to_site("error=" + quote(str(e)))
+    except Exception:
+        logger.exception("GitHub sign-in failed")
+        return _back_to_site("error=" + quote("Could not reach GitHub. Please try again."))
+    # In the fragment, so the token is never sent to a server or written to access logs.
+    return _back_to_site("token=" + token)
+
+
+@api_router.get("/auth/me")
+async def auth_me(request: Request):
+    if not auth.enabled():
+        raise HTTPException(status_code=404, detail="Sign-in is not switched on for this server")
+    return await auth.current_user(request, db)
+
+
+@api_router.post("/auth/logout")
+async def logout(request: Request):
+    await auth.sign_out(request, db)
+    return {"success": True}
 
 
 # ── Agent Endpoints ────────────────────────────────────────────────
@@ -439,16 +500,19 @@ async def get_chat_history(session_id: Optional[str] = None):
     return await db.chat_messages.find(query, {"_id": 0}).sort("timestamp", 1).to_list(100)
 
 
-# ── API keys (optional, they select an agent) ─────────────────────────────────────────────
+# ── API keys ─────────────────────────────────────────────
 
 async def validate_api_key(request: Request):
-    """Dependency: the key document for the X-API-Key header, or {} when no key is sent.
+    """Dependency: the key document for the X-API-Key header.
 
-    Keys are optional. They are not a security boundary: a key says which agent a
-    request belongs to, so it gets that agent's memories, model and weights.
+    A key says which agent a request belongs to, so it gets that agent's memories,
+    model and weights. While sign-in is switched off a key is optional and a
+    request without one gets {}. With sign-in on, every V1 request needs a key.
     """
     api_key = request.headers.get("X-API-Key")
     if not api_key:
+        if auth.enabled():
+            raise HTTPException(status_code=401, detail="API key required in X-API-Key header")
         return {}
     key_doc = await db.api_keys.find_one_and_update(
         {"key": api_key, "active": True},

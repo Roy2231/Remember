@@ -49,8 +49,8 @@ relevance.
 | **Plugins** | Add providers and connectors from your own Python package. No fork needed. [Guide](docs/extending.md#packaging-a-plugin) |
 
 Nothing here calls home. There is no hosted service, no telemetry and no
-third-party script. There are no accounts and no sign-in. Your memories live
-in your own database.
+third-party script. Sign-in is optional and uses your own GitHub OAuth app.
+Your memories live in your own database.
 
 ## Try it in two minutes
 
@@ -119,8 +119,9 @@ If the built site is served from a different origin than the API, set
 
 ## Use the API
 
-No key is needed. To keep one app's memories in their own space, create an agent
-in the dashboard and send its key in the `X-API-Key` header.
+Without sign-in no key is needed. With [sign-in](#sign-in) switched on, create an
+API key in the dashboard and add `-H "X-API-Key: $KEY"` to each call. To keep one
+app's memories in their own space, create an agent and use its key.
 
 ```bash
 # Store facts about one of your end users
@@ -144,15 +145,31 @@ curl -X POST $URL/api/v1/chat -H "Content-Type: application/json" \
 The last three let you keep your own model and chat loop: ask for context before
 you call your model, then report the finished turn afterwards.
 
-## No authentication
+## Sign-in
 
-Remember has no accounts, passwords or sign-in. Anyone who can reach the server
-can open the dashboard and read, change or delete everything in it. Run it on
-your own machine or a private network, or put your own access control (a
-reverse proxy, VPN or firewall) in front of it before exposing it.
+Out of the box Remember has no sign-in: anyone who can reach the server can open
+the dashboard and read, change or delete everything in it. That suits your own
+machine or a private network.
 
-API keys are optional labels, not locks. An agent's key routes a request to that
-agent's memory space, model and weights.
+To protect a server, switch on sign-in with GitHub. You use your own GitHub
+OAuth app, so nothing depends on anyone else:
+
+1. On GitHub open **Settings → Developer settings → OAuth Apps → New OAuth App**.
+2. Set **Authorization callback URL** to your site's address followed by
+   `/api/auth/github/callback`, for example
+   `http://localhost:3000/api/auth/github/callback` in development.
+3. Put the app's client ID and a generated client secret in `backend/.env`:
+
+| Variable | Purpose |
+| --- | --- |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | From your OAuth app. Setting both switches sign-in on |
+| `GITHUB_ALLOWED_USERS` | Comma-separated GitHub usernames that may sign in. **If empty, anyone with a GitHub account can** |
+| `FRONTEND_URL` | Only when the site and the API are on different addresses: where to send people after sign-in |
+| `SESSION_DAYS` | How long a sign-in lasts. Defaults to 30 |
+
+With sign-in on, the dashboard and playground need a signed-in user and the HTTP
+API needs an API key. Remember reads only the person's public GitHub profile. It
+asks for no access to repositories or email and does not keep GitHub's token.
 
 ## Who can see what
 
@@ -171,6 +188,7 @@ backend/
   llm/                   Pluggable LLM providers
   connectors/            Data-source connectors and the import CLI
   plugins.py             Loads third-party plugins
+  auth.py                Optional sign-in with GitHub
   store.py               SQLite document store for agents, keys and traces
   demo.py                Runs everything in memory, no services needed
   benchmark_cases.py     Benchmark fixtures
@@ -194,6 +212,8 @@ LLM, so it needs no services and no API key.
 
 ## Known limits
 
+- Signed-in users share one workspace: agents, keys and playground sessions are
+  not separated per person.
 - Retrieval is keyword overlap, standing in for a real vector search.
 - The memory store is Redis only. It is not yet pluggable.
 

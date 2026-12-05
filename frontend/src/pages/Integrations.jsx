@@ -90,7 +90,7 @@ export default function Integrations() {
             <section>
                 <h2 className="mb-1 text-base font-semibold">Connect a tool</h2>
                 <p className="mb-3 text-sm text-muted">
-                    No key is needed. To use one agent’s memory space, set <code>MEMORY_API_KEY</code> to <Link to="/agents" className="font-medium text-accent hover:underline">that agent’s key</Link>. Every option sends prompts and replies to this server.
+                    A key is only required when this server has sign-in switched on. To use one agent’s memory space, set <code>MEMORY_API_KEY</code> to <Link to="/agents" className="font-medium text-accent hover:underline">that agent’s key</Link>. Every option sends prompts and replies to this server.
                 </p>
                 <Card>
                     <Tabs className="px-3" value={tool} onChange={setTool} tabs={Object.entries(TOOLS).map(([id, t]) => ({ id, label: t.label }))} />

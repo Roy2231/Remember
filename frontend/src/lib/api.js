@@ -8,6 +8,31 @@ export const PUBLIC_API_URL = BACKEND_URL || window.location.origin;
 
 export const api = axios.create({ baseURL: `${BACKEND_URL}/api` });
 
+const TOKEN_KEY = 'remember_token';
+export const getToken = () => { try { return localStorage.getItem(TOKEN_KEY); } catch { return null; } };
+export const setToken = (token) => {
+    try { token ? localStorage.setItem(TOKEN_KEY, token) : localStorage.removeItem(TOKEN_KEY); } catch { /* private mode */ }
+};
+
+api.interceptors.request.use((config) => {
+    const token = getToken();
+    if (token) config.headers.Authorization = `Bearer ${token}`;
+    return config;
+});
+
+// When a sign-in expires mid-use, go back to the sign-in page instead of leaving every panel empty.
+api.interceptors.response.use(
+    (response) => response,
+    (error) => {
+        const url = error?.config?.url || '';
+        if (error?.response?.status === 401 && !url.startsWith('/auth/') && getToken()) {
+            setToken(null);
+            window.location.assign('/login');
+        }
+        return Promise.reject(error);
+    },
+);
+
 /** A readable message from an API error. */
 export function errorMessage(error, fallback = 'Something went wrong. Please try again.') {
     const detail = error?.response?.data?.detail;

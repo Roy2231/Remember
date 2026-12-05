@@ -1,5 +1,8 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AuthProvider, useAuth } from '@/lib/auth';
 import AppShell from '@/components/AppShell';
+import { Spinner } from '@/components/ui';
+import Login from '@/pages/Login';
 import Landing from '@/pages/Landing';
 import Overview from '@/pages/Overview';
 import Playground from '@/pages/Playground';
@@ -11,12 +14,22 @@ import Tuning from '@/pages/Tuning';
 import ImportData from '@/pages/ImportData';
 import Integrations from '@/pages/Integrations';
 
+/** The dashboard. Asks for a sign-in only when the server has it switched on. */
+function Protected() {
+    const { user, enabled, loading } = useAuth();
+    if (loading) return <div className="flex h-screen items-center justify-center"><Spinner /></div>;
+    if (enabled && !user) return <Navigate to="/login" replace />;
+    return <AppShell />;
+}
+
 export default function App() {
     return (
         <BrowserRouter>
+            <AuthProvider>
                 <Routes>
                     <Route path="/" element={<Landing />} />
-                    <Route element={<AppShell />}>
+                    <Route path="/login" element={<Login />} />
+                    <Route element={<Protected />}>
                         <Route path="/overview" element={<Overview />} />
                         <Route path="/playground" element={<Playground />} />
                         <Route path="/agents" element={<Agents />} />
@@ -32,6 +45,7 @@ export default function App() {
                     <Route path="/docs" element={<Navigate to="/integrations" replace />} />
                     <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
+            </AuthProvider>
         </BrowserRouter>
     );
 }

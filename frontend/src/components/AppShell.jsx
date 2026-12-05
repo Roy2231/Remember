@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
-    Bot, BookOpen, FlaskConical, Gauge, KeyRound, LayoutDashboard, Menu, SlidersHorizontal, Upload, Users, X,
+    Bot, BookOpen, FlaskConical, Gauge, KeyRound, LayoutDashboard, LogOut, Menu, SlidersHorizontal, Upload, Users, X,
 } from 'lucide-react';
+import { useAuth } from '@/lib/auth';
 import Logo from '@/components/Logo';
 import ThemeToggle from '@/components/ThemeToggle';
 import { cx } from '@/components/ui';
@@ -28,6 +29,7 @@ const NAV = [
 ];
 
 function Sidebar({ onNavigate }) {
+    const { user, logout } = useAuth();
     return (
         <div className="flex h-full w-60 flex-col border-r border-line bg-surface">
             <div className="flex h-14 items-center px-4"><Logo /></div>
@@ -60,6 +62,22 @@ function Sidebar({ onNavigate }) {
                     <span className="text-xs text-muted">Theme</span>
                     <ThemeToggle />
                 </div>
+                {user && (
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                            {user.avatar_url && <img src={user.avatar_url} alt="" className="h-6 w-6 rounded-full" />}
+                            <div className="truncate text-sm font-medium">{user.name || user.login}</div>
+                        </div>
+                        <button
+                            onClick={async () => { await logout(); window.location.assign('/'); }}
+                            className="rounded-md p-2 text-muted hover:bg-sunken hover:text-ink"
+                            aria-label="Sign out"
+                            title="Sign out"
+                        >
+                            <LogOut size={16} />
+                        </button>
+                    </div>
+                )}
             </div>
         </div>
     );
