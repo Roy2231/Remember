@@ -4,8 +4,10 @@ export default function Logo({ className, withName = true }) {
     return (
         <span className={cx('inline-flex items-center gap-2 font-semibold tracking-tight', className)}>
             <svg viewBox="0 0 32 32" className="h-6 w-6" aria-hidden="true">
-                <rect width="32" height="32" rx="8" className="fill-accent" />
-                <path d="M10 23V9h7a4.5 4.5 0 0 1 1.2 8.84L22 23h-3.4l-3.4-4.8H13V23zm3-7.6h3.7a1.8 1.8 0 0 0 0-3.6H13z" className="fill-accent-fg" />
+                {/* A loop that comes back to where it started: something recalled. */}
+                <rect width="32" height="32" rx="9" className="fill-accent" />
+                <path d="M16 8a8 8 0 1 1-8 8" fill="none" strokeWidth="3.2" strokeLinecap="round" className="stroke-accent-fg" />
+                <circle cx="10.3" cy="10.3" r="2.5" className="fill-accent-fg" opacity="0.6" />
             </svg>
             {withName && <span>Remember</span>}
         </span>
