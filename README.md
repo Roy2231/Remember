@@ -1,9 +1,9 @@
-# Remember
+# Remember - A persistent memory layer for AI agents
 
 [![CI](https://github.com/Roy2231/remember/actions/workflows/ci.yml/badge.svg)](https://github.com/Roy2231/remember/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**An open-source memory layer for AI agents that shows its work.**
+**Open source, and it shows its work.**
 
 Remember stores what your agent learns about each person, decides which
 memories are worth recalling for each message, and gives you a trace of every
