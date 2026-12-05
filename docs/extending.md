@@ -30,7 +30,7 @@ lists whatever is usable.
 
 - Catalog names such as `gpt-4o-mini` or `claude-sonnet-4.5` (see `CATALOG` in
   `backend/llm/__init__.py`).
-- Or the explicit form `<provider>:<model>` — `ollama:llama3.2`,
+- Or the explicit form `<provider>:<model>`, such as `ollama:llama3.2`,
   `custom:llama-3.3-70b-versatile`, `openai:gpt-4.1`. This works for any model
   the provider serves, listed or not.
 
@@ -97,7 +97,7 @@ python -m connectors json facts.json --user-id me --dry-run                     
 
 Built in: `text` (also Markdown), `csv`, `jsonl`, `json`. Exact duplicates for
 the same user are skipped by the server, so re-running an import is safe.
-Memories are stored as written — one row, one memory — so pick the column that
+Memories are stored as written, one row per memory, so pick the column that
 holds a self-contained fact.
 
 ### Writing a connector

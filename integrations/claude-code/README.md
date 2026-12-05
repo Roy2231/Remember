@@ -1,4 +1,4 @@
-# Remember — Claude Code plugin
+# Remember: Claude Code plugin
 
 Gives Claude Code a long-term memory stored on your own Remember server.
 

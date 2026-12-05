@@ -18,7 +18,7 @@ running server: `curl -O $MEMORY_API_URL/api/v1/hook/install`.
 Prompts and replies are sent to that server and on to the LLM it is configured
 with, so connect only to a server you trust.
 
-## Claude Code (plugin — automatic)
+## Claude Code (automatic, through the plugin)
 
 ```
 /plugin marketplace add Roy2231/remember
@@ -74,5 +74,5 @@ python memory_hook.py recall
 python memory_hook.py process --message "..." --response "..."
 ```
 
-Or call the API directly from your own agent — see the V1 endpoints in the
-[README](../README.md#using-the-v1-api).
+Or call the API directly from your own agent. See the endpoints in the
+[README](../README.md#use-the-api).

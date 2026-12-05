@@ -28,7 +28,7 @@ cd frontend && npm install && npm run dev   # http://localhost:3000, demo@exampl
    the approach before you spend time on it.
 2. Branch from `main`.
 3. Add or update tests. A bug fix should come with a test that fails without it.
-4. Run `pytest backend/tests`, and `npm run build` in `frontend/` if you touched it — CI runs both
+4. Run `pytest backend/tests`, and `npm run build` in `frontend/` if you touched it. CI runs both
    on every pull request.
 5. Open a pull request that says what changed and why.
 
@@ -58,7 +58,7 @@ published as a separate plugin package than added here, so the core stays light.
 
 ## Security issues
 
-Please do not open a public issue for a vulnerability — see [SECURITY.md](SECURITY.md).
+Please do not open a public issue for a vulnerability. See [SECURITY.md](SECURITY.md).
 
 ## License
 

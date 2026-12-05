@@ -1,4 +1,4 @@
-# Remember — frontend
+# Remember: frontend
 
 React + Vite + Tailwind. No component library; the shared pieces live in
 `src/components/ui.jsx`.
