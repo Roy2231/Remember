@@ -113,6 +113,37 @@ If the built site is served from a different origin than the API, set
 `VITE_BACKEND_URL` (see `frontend/.env.example`) and add the site's origin to
 `CORS_ORIGINS`.
 
+### One server, or Docker
+
+After `npm run build`, the backend serves the site too, so a single process on
+one port is the whole product: open `http://localhost:8001`.
+
+The same thing as a container:
+
+```bash
+docker build -t remember .
+docker run -p 8001:8001 -v remember-data:/data -e OPENAI_API_KEY=... remember
+```
+
+### Deploy on Render
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Roy2231/remember)
+
+The button reads `render.yaml` and creates one web service from the
+`Dockerfile`. Use your own fork's address in the link to deploy your fork.
+
+1. **Switch on sign-in.** A Render address is public. Render asks for
+   `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and `GITHUB_ALLOWED_USERS` while
+   creating the service (see [Sign-in](#sign-in)). The callback URL for your
+   GitHub OAuth app is `https://<your-service>.onrender.com/api/auth/github/callback`.
+   If you leave these empty, anyone on the internet can use the server and
+   spend your model credits.
+2. **Add a language model key**, for example `OPENAI_API_KEY`, in the service's
+   **Environment** tab.
+3. **Decide about storage.** Render's free plan has no permanent disk, so all
+   data is erased whenever the service restarts or goes to sleep. To keep data,
+   switch to a paid plan and enable the `disk` lines in `render.yaml`.
+
 ## Use the API
 
 Without sign-in no key is needed. With [sign-in](#sign-in) switched on, create an
@@ -208,6 +239,8 @@ backend/
   static/memory_hook.py  Downloadable CLI and MCP server
   tests/                 pytest suite, needs no external services
 frontend/                React, Vite and Tailwind
+Dockerfile               One image with the API and the built site
+render.yaml              Render blueprint
 integrations/
   claude-code/           Claude Code plugin (MCP server and hooks)
 docs/                    Extending and integration guides

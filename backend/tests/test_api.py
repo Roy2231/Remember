@@ -204,3 +204,32 @@ def test_eval_metrics(client, auth):
     metrics = client.get("/api/dashboard/eval/metrics", headers=auth).json()
     assert metrics["total_executions"] == 1
     assert set(metrics["node_latencies"]) >= {"memory_retrieval", "final_response"}
+
+
+# ── Serving the built site ─────────────────────────────────────────
+
+def test_built_site_is_served_next_to_the_api(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import server
+
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<html>app</html>")
+    (tmp_path / "assets" / "app.js").write_text("console.log(1)")
+    (tmp_path.parent / "secret.txt").write_text("private")
+
+    app = FastAPI()
+
+    @app.get("/api/ping")
+    async def ping():
+        return {"ok": True}
+
+    assert server.serve_site(app, tmp_path) is True
+    c = TestClient(app)
+    assert c.get("/").text == "<html>app</html>"
+    assert c.get("/playground").text == "<html>app</html>"        # a page inside the app
+    assert c.get("/assets/app.js").text == "console.log(1)"
+    assert c.get("/api/ping").json() == {"ok": True}
+    assert c.get("/api/nope").status_code == 404                  # not swallowed by the site
+    assert "private" not in c.get("/%2e%2e/secret.txt").text      # cannot climb out of the folder
+    assert server.serve_site(FastAPI(), tmp_path / "missing") is False

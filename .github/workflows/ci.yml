@@ -38,3 +38,18 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t remember .
+      - name: Start it and check the site and the API answer
+        run: |
+          docker run -d --name remember -p 8001:8001 remember
+          for i in $(seq 1 30); do curl -fs http://localhost:8001/api/ && break; sleep 1; done
+          curl -fs http://localhost:8001/api/ | grep -q Remember
+          curl -fs http://localhost:8001/ | grep -q '<div id="root">'
+          curl -fs http://localhost:8001/playground | grep -q '<div id="root">'
+          docker logs remember

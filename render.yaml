@@ -1,0 +1,31 @@
+# Render blueprint: deploys Remember (API and site) as one web service.
+# https://render.com/deploy?repo=https://github.com/Roy2231/remember
+#
+# Read "Deploy on Render" in the README first. In short:
+#   * A Render address is public, so switch on GitHub sign-in (the three
+#     GITHUB_ values below). Left empty, anyone on the internet can use it.
+#   * Add a key for your language model (for example OPENAI_API_KEY) in the
+#     service's Environment tab.
+#   * The free plan has no permanent storage: all data is erased whenever the
+#     service restarts or goes to sleep. To keep data, change the plan and
+#     remove the "#" from the disk lines.
+services:
+  - type: web
+    name: remember
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/
+    envVars:
+      - key: DATABASE_PATH
+        value: /data/remember.db
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: GITHUB_ALLOWED_USERS
+        sync: false
+    # plan: starter
+    # disk:
+    #   name: remember-data
+    #   mountPath: /data
+    #   sizeGB: 1

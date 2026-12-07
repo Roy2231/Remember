@@ -1,6 +1,6 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, APIRouter, HTTPException, Request, Depends
-from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 import os
@@ -902,6 +902,36 @@ async def get_benchmark_results():
 
 
 app.include_router(api_router)
+
+
+def serve_site(app, directory):
+    """Serve the built frontend from this server, so one process is the whole product.
+
+    Does nothing when the frontend has not been built (``npm run build``). In
+    development the Vite dev server serves the site instead.
+    """
+    directory = Path(directory).resolve()
+    index = directory / "index.html"
+    if not index.is_file():
+        return False
+
+    @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
+    async def unknown_api_route(path: str):
+        # Keeps a mistyped API address a plain 404 instead of handing back the site.
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    async def site(path: str):
+        file = (directory / path).resolve()
+        if path and file.is_file() and directory in file.parents:
+            return FileResponse(file)
+        # Any other address is a page inside the app, which the browser code routes.
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
+
+    return True
+
+
+serve_site(app, os.environ.get("STATIC_DIR") or ROOT_DIR.parent / "frontend" / "build")
 
 # Nothing uses cookies, so credentialed CORS is not needed (and "*" origins forbid it).
 cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]
