@@ -4,7 +4,7 @@
 # Read "Deploy on Render" in the README first. In short:
 #   * A Render address is public, so switch on GitHub sign-in (the three
 #     GITHUB_ values below). Left empty, anyone on the internet can use it.
-#   * The model is Gemma 31B, an open model, through OpenRouter. Render asks
+#   * The model is Gemma 26B, an open model, through OpenRouter. Render asks
 #     for LLM_API_KEY: paste your OpenRouter key. To use another model, change
 #     the three LLM_ values in the service's Environment tab.
 #   * The free plan has no permanent storage: all data is erased whenever the
@@ -28,9 +28,9 @@ services:
       - key: LLM_BASE_URL
         value: https://openrouter.ai/api/v1
       - key: LLM_MODELS
-        value: google/gemma-4-31b-it:free
+        value: google/gemma-4-26b-a4b-it:free
       - key: REMEMBER_DEFAULT_MODEL
-        value: custom:google/gemma-4-31b-it:free
+        value: custom:google/gemma-4-26b-a4b-it:free
       - key: LLM_API_KEY
         sync: false
     # plan: starter

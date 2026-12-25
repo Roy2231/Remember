@@ -138,7 +138,7 @@ The button reads `render.yaml` and creates one web service from the
    GitHub OAuth app is `https://<your-service>.onrender.com/api/auth/github/callback`.
    If you leave these empty, anyone on the internet can use the server and
    spend your model credits.
-2. **Add a language model key.** The blueprint is set up for Gemma 31B, an open
+2. **Add a language model key.** The blueprint is set up for Gemma 26B, an open
    model, through [OpenRouter](https://openrouter.ai): paste your OpenRouter key
    as `LLM_API_KEY` while creating the service. To use another model, change the
    `LLM_` values in the service's **Environment** tab, or remove them and set
