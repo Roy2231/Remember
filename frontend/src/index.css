@@ -11,11 +11,11 @@
     --ink: 28 27 25;
     --muted: 96 93 87;
     --faint: 146 142 134;
-    /* Yellow fills carry dark text; accent-text is the readable version for links and labels. */
-    --accent: 255 252 0;
-    --accent-fg: 20 20 0;
-    --accent-soft: 255 250 178;
-    --accent-text: 110 92 0;
+    /* Black and white: the accent is the ink colour, inverted in the dark theme. */
+    --accent: 28 27 25;
+    --accent-fg: 255 255 255;
+    --accent-soft: 232 229 223;
+    --accent-text: 28 27 25;
     --ok: 22 128 72;
     --warn: 176 108 8;
     --bad: 190 50 44;
@@ -36,10 +36,10 @@
         --ink: 236 235 230;
         --muted: 166 164 156;
         --faint: 112 111 104;
-        --accent: 255 252 0;
-        --accent-fg: 20 20 0;
-        --accent-soft: 58 47 10;
-        --accent-text: 255 252 0;
+        --accent: 236 235 230;
+        --accent-fg: 17 18 16;
+        --accent-soft: 48 51 46;
+        --accent-text: 236 235 230;
         --ok: 96 200 138;
         --warn: 232 174 82;
         --bad: 240 120 110;
@@ -59,10 +59,10 @@
     --ink: 236 235 230;
     --muted: 166 164 156;
     --faint: 112 111 104;
-    --accent: 255 252 0;
-    --accent-fg: 20 20 0;
-    --accent-soft: 58 47 10;
-    --accent-text: 255 252 0;
+    --accent: 236 235 230;
+    --accent-fg: 17 18 16;
+    --accent-soft: 48 51 46;
+    --accent-text: 236 235 230;
     --ok: 96 200 138;
     --warn: 232 174 82;
     --bad: 240 120 110;
