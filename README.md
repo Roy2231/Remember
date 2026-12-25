@@ -138,8 +138,11 @@ The button reads `render.yaml` and creates one web service from the
    GitHub OAuth app is `https://<your-service>.onrender.com/api/auth/github/callback`.
    If you leave these empty, anyone on the internet can use the server and
    spend your model credits.
-2. **Add a language model key**, for example `OPENAI_API_KEY`, in the service's
-   **Environment** tab.
+2. **Add a language model key.** The blueprint is set up for Gemma 31B, an open
+   model, through [OpenRouter](https://openrouter.ai): paste your OpenRouter key
+   as `LLM_API_KEY` while creating the service. To use another model, change the
+   `LLM_` values in the service's **Environment** tab, or remove them and set
+   `OPENAI_API_KEY` or another provider key instead.
 3. **Decide about storage.** Render's free plan has no permanent disk, so all
    data is erased whenever the service restarts or goes to sleep. To keep data,
    switch to a paid plan and enable the `disk` lines in `render.yaml`.
