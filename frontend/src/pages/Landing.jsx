@@ -90,8 +90,13 @@ export default function Landing() {
 
             <footer className="mx-auto max-w-5xl px-5 sm:px-8">
                 <div className="flex items-center justify-between border-t border-line py-5">
-                    <span className="text-sm text-muted">Open source under the MIT license.</span>
-                    <ThemeSwitch />
+                    <span className="text-sm text-muted"><span className="hidden sm:inline">Open source under the </span>MIT license<span className="hidden sm:inline">.</span></span>
+                    <div className="flex items-center gap-4">
+                        <a href="mailto:hello@remembermemory.live" className="text-sm text-muted hover:text-ink">
+                            <span className="hidden sm:inline">Contact: </span>hello@remembermemory.live
+                        </a>
+                        <ThemeSwitch />
+                    </div>
                 </div>
             </footer>
         </div>
