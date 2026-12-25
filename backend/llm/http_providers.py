@@ -108,13 +108,23 @@ class PersonalProvider(OpenAICompatibleProvider):
 class AnthropicProvider(_HttpProvider):
     name = "anthropic"
 
+    def __init__(self, api_key=None, transport=None):
+        """With ``api_key`` it uses that key (an account's own); otherwise ANTHROPIC_API_KEY."""
+        super().__init__(transport)
+        self._fixed_key = api_key
+
+    def _key(self):
+        return self._fixed_key or os.environ.get("ANTHROPIC_API_KEY", "")
+
     def is_configured(self):
-        return bool(os.environ.get("ANTHROPIC_API_KEY"))
+        return bool(self._key())
 
     async def complete(self, *, model, system, prompt, purpose="chat"):
-        base = os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/")
+        # An account's own key always goes to Anthropic itself, never to a redirected address.
+        base = "https://api.anthropic.com" if self._fixed_key else os.environ.get(
+            "ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/")
         data = await self._post(f"{base}/v1/messages", {
-            "x-api-key": os.environ.get("ANTHROPIC_API_KEY", ""),
+            "x-api-key": self._key(),
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
         }, {

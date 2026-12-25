@@ -188,6 +188,29 @@ def test_own_model_key_is_used_only_for_that_account(client, accounts, provider,
     assert client.post("/api/chat", json={"message": "hello", "session_id": "s"}, headers=alice).json()["response"] == "Fake reply"
 
 
+def test_own_anthropic_key(client, accounts, monkeypatch):
+    monkeypatch.setenv("SECRET_KEY", "test-secret")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://elsewhere.example")
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.headers.get("x-api-key") != "sk-ant-alice-key":
+            return httpx.Response(401, json={"error": {"message": "invalid x-api-key"}})
+        return httpx.Response(200, json={"content": [{"type": "text", "text": "reply from claude"}]})
+
+    monkeypatch.setattr(personal_model, "transport", httpx.MockTransport(handler))
+    alice = accounts("alice")
+    body = {"provider": "anthropic", "model": "claude-haiku-5-5", "api_key": "sk-ant-alice-key"}
+    assert client.put("/api/settings/model", json={**body, "api_key": "sk-ant-wrong"}, headers=alice).status_code == 400
+    saved = client.put("/api/settings/model", json=body, headers=alice)
+    assert saved.status_code == 200 and saved.json()["provider_label"] == "Anthropic", saved.text
+    reply = client.post("/api/chat", json={"message": "hello", "session_id": "s"}, headers=alice).json()
+    assert reply["response"] == "reply from claude"
+    assert all(str(r.url) == "https://api.anthropic.com/v1/messages" for r in seen)
+    assert json.loads(seen[-1].content)["model"] == "claude-haiku-5-5"
+
+
 def test_saved_key_is_ignored_when_the_server_secret_changes(client, accounts, provider, monkeypatch):
     alice = accounts("alice")
     assert client.put("/api/settings/model", json=GOOD, headers=alice).status_code == 200

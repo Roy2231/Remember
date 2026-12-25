@@ -230,7 +230,7 @@ key only reaches the workspace it was created in. Leave `GITHUB_ALLOWED_USERS`
 empty to let anyone with a GitHub account sign up.
 
 Each account can also bring its own language model key on the **Model key**
-page (OpenRouter, OpenAI, Groq or Google AI Studio). That key is used for that
+page (OpenRouter, OpenAI, Anthropic, Groq or Google AI Studio). That key is used for that
 account's requests only.
 
 | Variable | Purpose |
