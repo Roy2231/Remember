@@ -37,3 +37,32 @@ export default function ThemeToggle({ className }) {
         </div>
     );
 }
+
+/** One small icon that flips between light and dark. */
+export function ThemeSwitch({ className }) {
+    const [dark, setDark] = useState(() => {
+        const chosen = document.documentElement.dataset.theme;
+        return chosen ? chosen === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+    });
+
+    const flip = () => {
+        const next = dark ? 'light' : 'dark';
+        try { localStorage.setItem('theme', next); } catch { /* private mode */ }
+        document.documentElement.dataset.theme = next;
+        setDark(!dark);
+    };
+
+    const Icon = dark ? Sun : Moon;
+    const label = dark ? 'Switch to light theme' : 'Switch to dark theme';
+    return (
+        <button
+            type="button"
+            onClick={flip}
+            aria-label={label}
+            title={label}
+            className={cx('flex h-8 w-8 items-center justify-center rounded-full border border-line text-muted hover:bg-sunken hover:text-ink', className)}
+        >
+            <Icon size={15} />
+        </button>
+    );
+}

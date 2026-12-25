@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ArrowRight, Boxes, Eye, Plug, ShieldCheck } from 'lucide-react';
 import Logo from '@/components/Logo';
-import ThemeToggle from '@/components/ThemeToggle';
+import { ThemeSwitch } from '@/components/ThemeToggle';
 import { Card } from '@/components/ui';
 import { ScoreBar, SignalLegend } from '@/components/Score';
 
@@ -29,12 +29,11 @@ export default function Landing() {
             <header className="mx-auto flex max-w-5xl items-center justify-between px-5 py-5 sm:px-8">
                 <Logo />
                 <div className="flex items-center gap-3">
-                    <ThemeToggle />
                     <Link to="/overview" className="text-sm font-medium text-muted hover:text-ink">Open dashboard</Link>
                 </div>
             </header>
 
-            <main className="mx-auto max-w-5xl px-5 pb-20 sm:px-8">
+            <main className="mx-auto max-w-5xl px-5 pb-14 sm:px-8">
                 <section className="grid items-center gap-10 py-10 lg:grid-cols-2 lg:py-16">
                     <div>
                         <p className="label text-accent-text">Open source · MIT</p>
@@ -88,6 +87,13 @@ export default function Landing() {
                     ))}
                 </section>
             </main>
+
+            <footer className="mx-auto max-w-5xl px-5 sm:px-8">
+                <div className="flex items-center justify-between border-t border-line py-5">
+                    <span className="text-sm text-muted">Open source under the MIT license.</span>
+                    <ThemeSwitch />
+                </div>
+            </footer>
         </div>
     );
 }
