@@ -31,7 +31,7 @@ lists whatever is usable.
 - Catalog names such as `gpt-4o-mini` or `claude-sonnet-4.5` (see `CATALOG` in
   `backend/llm/__init__.py`).
 - Or the explicit form `<provider>:<model>`, such as `ollama:llama3.2`,
-  `custom:llama-3.3-70b-versatile`, `openai:gpt-4.1`. This works for any model
+  `custom:openai/gpt-oss-20b`, `openai:gpt-4.1`. This works for any model
   the provider serves, listed or not.
 
 `REMEMBER_DEFAULT_MODEL` sets the model used when nothing else is specified
