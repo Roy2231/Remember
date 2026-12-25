@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bot, Plus, Trash2, X } from 'lucide-react';
+import { Bot, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { api, errorMessage } from '@/lib/api';
 import { SIGNALS, WEIGHT_PRESETS, compact, fromApiWeights, timeAgo } from '@/lib/format';
 import { Badge, Button, Card, CopyButton, Empty, ErrorNote, Field, Input, Loading, Page, PageHeader, Textarea, cx } from '@/components/ui';
@@ -84,13 +84,28 @@ function CreateAgent({ models, onCreated, onCancel }) {
     );
 }
 
-function AgentDetail({ agent, onDelete }) {
+function AgentDetail({ agent, newKey, onNewKey, onDelete }) {
     const [detail, setDetail] = useState(null);
     const [confirming, setConfirming] = useState(false);
+    const [replacing, setReplacing] = useState(false);
+    const [error, setError] = useState('');
+
+    const replaceKey = async () => {
+        setError('');
+        try {
+            const res = await api.post(`/agents/${agent.id}/key`);
+            onNewKey(agent.id, res.data.api_key);
+            setReplacing(false);
+        } catch (err) {
+            setError(errorMessage(err));
+        }
+    };
 
     useEffect(() => {
         setDetail(null);
         setConfirming(false);
+        setReplacing(false);
+        setError('');
         api.get(`/agents/${agent.id}`).then((r) => setDetail(r.data)).catch(() => setDetail(agent));
     }, [agent]);
 
@@ -116,11 +131,30 @@ function AgentDetail({ agent, onDelete }) {
 
             <div className="mt-5">
                 <div className="label mb-2">API key</div>
-                <div className="flex items-center gap-2 rounded-md border border-line bg-sunken px-3 py-2">
-                    <code className="min-w-0 flex-1 truncate text-sm">{a.api_key}</code>
-                    <CopyButton text={a.api_key} />
-                </div>
-                <p className="mt-1.5 text-xs text-muted">Requests made with this key only see memories stored through this agent, and use its model and weights.</p>
+                {newKey ? (
+                    <div className="rounded-md border border-accent-text bg-accent-soft p-3">
+                        <div className="text-sm font-medium">Copy this key now. It will not be shown again.</div>
+                        <div className="mt-2 flex items-center gap-2">
+                            <code className="min-w-0 flex-1 break-all text-sm">{newKey}</code>
+                            <CopyButton text={newKey} />
+                        </div>
+                    </div>
+                ) : (
+                    <div className="flex items-center gap-2 rounded-md border border-line bg-sunken px-3 py-2">
+                        <code className="min-w-0 flex-1 truncate text-sm">{a.api_key_preview || '...'}</code>
+                        {replacing ? (
+                            <>
+                                <span className="text-xs text-muted">The current key will stop working.</span>
+                                <Button size="sm" variant="ghost" onClick={() => setReplacing(false)}>Keep</Button>
+                                <Button size="sm" variant="danger" onClick={replaceKey}>Replace</Button>
+                            </>
+                        ) : (
+                            <Button size="sm" variant="ghost" onClick={() => setReplacing(true)}><RefreshCw size={13} /> Replace key</Button>
+                        )}
+                    </div>
+                )}
+                <ErrorNote>{error}</ErrorNote>
+                <p className="mt-1.5 text-xs text-muted">Requests made with this key only see memories stored through this agent, and use its model and weights. Only a fingerprint of the key is stored, so if you lose it, replace it.</p>
             </div>
 
             <div className="mt-5">
@@ -154,6 +188,9 @@ export default function Agents() {
     const [models, setModels] = useState([]);
     const [selected, setSelected] = useState(null);
     const [creating, setCreating] = useState(false);
+    // Full keys are sent once, when made. They are kept here only until the page is left.
+    const [newKeys, setNewKeys] = useState({});
+    const rememberKey = (id, key) => setNewKeys((k) => ({ ...k, [id]: key }));
 
     const load = useCallback(async () => {
         const res = await api.get('/agents');
@@ -187,7 +224,7 @@ export default function Agents() {
                 <CreateAgent
                     models={models}
                     onCancel={() => setCreating(false)}
-                    onCreated={async (agent) => { setCreating(false); await load(); setSelected(agent.id); }}
+                    onCreated={async (agent) => { setCreating(false); rememberKey(agent.id, agent.api_key); await load(); setSelected(agent.id); }}
                 />
             )}
 
@@ -210,7 +247,7 @@ export default function Agents() {
                             </li>
                         ))}
                     </ul>
-                    {current && <AgentDetail agent={current} onDelete={remove} />}
+                    {current && <AgentDetail agent={current} newKey={newKeys[current.id]} onNewKey={rememberKey} onDelete={remove} />}
                 </div>
             )}
         </Page>

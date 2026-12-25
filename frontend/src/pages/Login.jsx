@@ -44,6 +44,9 @@ export default function Login() {
                     <p className="text-xs text-muted">
                         Only your public profile is read. Remember gets no access to your repositories or email.
                     </p>
+                    <p className="text-xs text-muted">
+                        By continuing you agree to the <Link to="/terms" className="underline hover:text-ink">Terms</Link> and <Link to="/privacy" className="underline hover:text-ink">Privacy</Link> pages.
+                    </p>
                 </div>
             </Card>
         </div>

@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { CONTACT_EMAIL } from '@/lib/site';
 import { ArrowRight, Boxes, Eye, Plug, ShieldCheck } from 'lucide-react';
 import Logo from '@/components/Logo';
 import { ThemeSwitch } from '@/components/ThemeToggle';
@@ -94,10 +95,12 @@ export default function Landing() {
 
             <footer className="mx-auto max-w-5xl px-5 sm:px-8">
                 <div className="flex items-center justify-between border-t border-line py-5">
-                    <span className="text-sm text-muted"><span className="hidden sm:inline">Open source under the </span>MIT license<span className="hidden sm:inline">.</span></span>
-                    <div className="flex items-center gap-4">
-                        <a href="mailto:hello@remembermemory.live" className="text-sm text-muted hover:text-ink">
-                            <span className="hidden sm:inline">Contact: </span>hello@remembermemory.live
+                    <span className="text-sm text-muted"><span className="hidden md:inline">Open source under the </span>MIT license<span className="hidden md:inline">.</span></span>
+                    <div className="flex items-center gap-4 text-sm text-muted">
+                        <Link to="/terms" className="hover:text-ink">Terms</Link>
+                        <Link to="/privacy" className="hover:text-ink">Privacy</Link>
+                        <a href={`mailto:${CONTACT_EMAIL}`} className="hover:text-ink">
+                            <span className="sm:hidden">Contact</span><span className="hidden sm:inline">{CONTACT_EMAIL}</span>
                         </a>
                         <ThemeSwitch />
                     </div>

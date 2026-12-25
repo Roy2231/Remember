@@ -24,6 +24,9 @@ it. You should hear back within a week.
   every read and write (`backend/workspace.py`).
 - Sign-in tokens are random, stored only as hashes, and expire. A sign-in must
   finish in the same browser that started it.
+- API keys for Remember are stored only as hashes. A key is shown once, when it
+  is made; a lost key is replaced, not recovered. Keys saved by an older
+  version are hashed the first time the server starts.
 - Accounts' own model keys are encrypted before they are stored and are never
   sent back to the browser. They can only be used with a fixed list of model
   services, so the server cannot be pointed at other addresses.
@@ -35,8 +38,6 @@ it. You should hear back within a week.
 
 ## Known limits
 
-- API keys for Remember itself are stored as they are, not hashed, so that the
-  dashboard can show an agent's key again. Protect the database file.
 - Rate limits are counted in memory by one server process and start again when
   it restarts.
 - Sign-in tokens live in the browser's local storage.

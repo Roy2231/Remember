@@ -153,3 +153,53 @@ def test_site_files_cannot_escape_their_folder(client, tmp_path):
     with TestClient(app) as c:
         for path in ("/../secret.txt", "/..%2Fsecret.txt", "/%2e%2e/secret.txt", "//etc/passwd"):
             assert "top secret" not in c.get(path).text and "root:" not in c.get(path).text
+
+
+def test_api_keys_are_stored_only_as_hashes(client, accounts):
+    import asyncio
+    alice = accounts("alice")
+    agent = make_agent(client, alice, "A")
+    plain = client.post("/api/dashboard/api-keys", json={"name": "k"}, headers=alice).json()["key"]
+    stored = str(asyncio.run(server.db.api_keys.find({}).to_list(None))) + str(asyncio.run(server.db.agents.find({}).to_list(None)))
+    assert agent["api_key"] not in stored and plain not in stored
+
+    # The full key is sent once, at creation. Lists and details only carry a preview.
+    listed = client.get("/api/agents", headers=alice).json()[0]
+    detail = client.get(f"/api/agents/{agent['id']}", headers=alice).json()
+    for view in (listed, detail):
+        assert "api_key" not in view and view["api_key_preview"] == agent["api_key"][:7] + "..." + agent["api_key"][-4:]
+    assert agent["api_key"] not in client.get("/api/dashboard/api-keys", headers=alice).text
+    assert "key_hash" not in client.get("/api/dashboard/api-keys", headers=alice).text
+
+    # Both keys work.
+    for key in (agent["api_key"], plain):
+        assert client.get("/api/v1/users/u/memories", headers={"X-API-Key": key}).status_code == 200
+
+
+def test_replacing_an_agent_key(client, accounts):
+    alice, bob = accounts("alice"), accounts("bob")
+    agent = make_agent(client, alice, "A")
+    old = {"X-API-Key": agent["api_key"]}
+    client.post("/api/v1/memories", json={"user_id": "u", "memories": ["kept"]}, headers=old)
+    assert client.post(f"/api/agents/{agent['id']}/key", headers=bob).status_code == 404
+    new = {"X-API-Key": client.post(f"/api/agents/{agent['id']}/key", headers=alice).json()["api_key"]}
+    assert new != old
+    assert client.get("/api/v1/users/u/memories", headers=old).status_code == 401
+    assert [m["text"] for m in client.get("/api/v1/users/u/memories", headers=new).json()] == ["kept"]
+    assert client.get("/api/agents", headers=alice).json()[0]["api_calls"] == 2
+
+
+def test_keys_from_an_older_version_are_hashed_at_startup(llm):
+    import asyncio
+    from fastapi.testclient import TestClient
+    from memory_system import MemorySystem
+    from store import Database
+    server.db = Database()
+    server.memory_system = MemorySystem()
+    asyncio.run(server.db.api_keys.insert_one({"id": "k1", "key": "mk_live_oldstylekey1234", "active": True, "usage_count": 0}))
+    asyncio.run(server.db.agents.insert_one({"id": "a1", "name": "old", "api_key": "ak_oldagentkey9876", "created_at": "2026"}))
+    with TestClient(server.app) as c:
+        raw = str(asyncio.run(server.db.api_keys.find({}).to_list(None))) + str(asyncio.run(server.db.agents.find({}).to_list(None)))
+        assert "mk_live_oldstylekey1234" not in raw and "ak_oldagentkey9876" not in raw
+        assert c.get("/api/v1/users/u/memories", headers={"X-API-Key": "mk_live_oldstylekey1234"}).status_code == 200
+        assert c.get("/api/agents").json()[0]["api_key_preview"] == "ak_olda...9876"

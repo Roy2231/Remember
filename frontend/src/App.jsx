@@ -14,6 +14,7 @@ import Evaluation from '@/pages/Evaluation';
 import Tuning from '@/pages/Tuning';
 import ImportData from '@/pages/ImportData';
 import Integrations from '@/pages/Integrations';
+import { Privacy, Terms } from '@/pages/Legal';
 
 /** The dashboard. Asks for a sign-in only when the server has it switched on. */
 function Protected() {
@@ -30,6 +31,8 @@ export default function App() {
                 <Routes>
                     <Route path="/" element={<Landing />} />
                     <Route path="/login" element={<Login />} />
+                    <Route path="/terms" element={<Terms />} />
+                    <Route path="/privacy" element={<Privacy />} />
                     <Route element={<Protected />}>
                         <Route path="/overview" element={<Overview />} />
                         <Route path="/playground" element={<Playground />} />

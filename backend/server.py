@@ -8,6 +8,7 @@ from urllib.parse import quote
 import re
 import logging
 import uuid
+import hashlib
 import secrets
 import time
 from datetime import datetime, timezone
@@ -87,6 +88,30 @@ def require_memory_room(wanted):
         raise HTTPException(status_code=403, detail=(
             "This workspace has reached its memory limit. Delete some memories to store new ones."))
 
+def hash_key(raw_key):
+    return hashlib.sha256(raw_key.encode()).hexdigest()
+
+
+def new_api_key(prefix):
+    """A fresh API key: ``(the key to show once, the fields to store)``. Only its hash is kept."""
+    raw_key = prefix + secrets.token_hex(20)
+    return raw_key, {"key_hash": hash_key(raw_key), "key_preview": raw_key[:7] + "..." + raw_key[-4:]}
+
+
+async def hash_stored_keys():
+    """Replace API keys that an older version stored as they were with their hashes."""
+    for doc in await db.api_keys.find({}).to_list(None):
+        if doc.get("key"):
+            raw = doc["key"]
+            await db.api_keys.update_one({"_id": doc["_id"]}, {"$set": {
+                "key": None, "key_hash": hash_key(raw), "key_preview": raw[:7] + "..." + raw[-4:]}})
+    for doc in await db.agents.find({}).to_list(None):
+        if doc.get("api_key"):
+            raw = doc["api_key"]
+            await db.agents.update_one({"_id": doc["_id"]}, {"$set": {
+                "api_key": None, "api_key_preview": raw[:7] + "..." + raw[-4:]}})
+
+
 def utcnow():
     return datetime.now(timezone.utc)
 
@@ -99,7 +124,8 @@ def now_iso():
 async def lifespan(app: FastAPI):
     auth.warn_if_open_to_everyone()
     try:
-        await db.api_keys.create_index("key")
+        await db.api_keys.create_index("key_hash")
+        await hash_stored_keys()
         await db.sessions.create_index("id")
         await db.executions.create_index("id")
         await db.chat_messages.create_index(["session_id", "timestamp"])
@@ -357,7 +383,7 @@ async def create_agent(req: AgentCreate):
     if not llm.is_known_model(extractor_model):
         raise HTTPException(status_code=400, detail=f"Unknown model '{extractor_model}'")
     await check_count("agents", "agents", "MAX_AGENTS_PER_WORKSPACE", 50)
-    raw_key = "ak_" + secrets.token_hex(20)
+    raw_key, key_fields = new_api_key("ak_")
     category = req.category if req.category in AGENT_CATEGORY_DEFAULTS else "general"
     agent = {
         "id": str(uuid.uuid4()),
@@ -366,19 +392,36 @@ async def create_agent(req: AgentCreate):
         "category": category,
         "scoring_weights": dict(AGENT_CATEGORY_DEFAULTS[category]),
         "extractor_model": extractor_model,
-        "api_key": raw_key,
+        "api_key_preview": key_fields["key_preview"],
         "memory_count": 0,
         "user_count": 0,
         "created_at": now_iso(),
     }
     await wdb.agents.insert_one(dict(agent))
-    # Also create an API key entry for this agent
+    await _add_agent_key(agent, key_fields)
+    # The only time the full key is sent. Afterwards just its preview is known.
+    return {**agent, "api_key": raw_key}
+
+
+async def _add_agent_key(agent, key_fields):
     await wdb.api_keys.insert_one({
-        "id": str(uuid.uuid4()), "key": raw_key, "name": f"Agent: {agent['name']}",
+        "id": str(uuid.uuid4()), **key_fields, "name": f"Agent: {agent['name']}",
         "active": True, "usage_count": 0, "agent_id": agent["id"],
         "created_at": now_iso(), "last_used": None,
     })
-    return agent
+
+
+@api_router.post("/agents/{agent_id}/key")
+async def replace_agent_key(agent_id: str):
+    """Give an agent a new key, for when the old one was lost or leaked. The old key stops working."""
+    agent = await wdb.agents.find_one({"id": agent_id}, {"_id": 0})
+    if not agent:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    raw_key, key_fields = new_api_key("ak_")
+    await wdb.api_keys.update_many({"agent_id": agent_id}, {"$set": {"active": False}})
+    await _add_agent_key(agent, key_fields)
+    await wdb.agents.update_one({"id": agent_id}, {"$set": {"api_key_preview": key_fields["key_preview"]}})
+    return {"api_key": raw_key, "api_key_preview": key_fields["key_preview"]}
 
 
 @api_router.get("/agents")
@@ -387,9 +430,12 @@ async def list_agents():
     # Enrich with API usage — one query for all agents instead of one per agent.
     key_docs = await wdb.api_keys.find(
         {"agent_id": {"$in": [a["id"] for a in agents]}}, {"_id": 0, "agent_id": 1, "usage_count": 1}
-    ).to_list(len(agents) or 1)
-    usage = {k["agent_id"]: k.get("usage_count", 0) for k in key_docs}
+    ).to_list(None)
+    usage = {}
+    for k in key_docs:  # an agent whose key was replaced has more than one
+        usage[k["agent_id"]] = usage.get(k["agent_id"], 0) + k.get("usage_count", 0)
     for a in agents:
+        a.pop("api_key", None)
         a["api_calls"] = usage.get(a["id"], 0)
     return agents
 
@@ -408,6 +454,7 @@ async def get_agent(agent_id: str):
     agent = await wdb.agents.find_one({"id": agent_id}, {"_id": 0})
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found")
+    agent.pop("api_key", None)
     # Enrich with live stats
     memories = memory_system.get_memories_for_agent(agent_id)
     agent["memory_count"] = len(memories)
@@ -701,7 +748,7 @@ async def validate_api_key(request: Request):
         await enter_workspace(workspace.LOCAL)
         return {}
     key_doc = await db.api_keys.find_one_and_update(
-        {"key": api_key, "active": True},
+        {"key_hash": hash_key(api_key), "active": True},
         {"$inc": {"usage_count": 1}, "$set": {"last_used": now_iso()}},
         projection={"_id": 0},
     )
@@ -825,20 +872,21 @@ class ApiKeyCreateRequest(BaseModel):
 @api_router.get("/dashboard/api-keys")
 async def list_api_keys():
     keys = await wdb.api_keys.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
-    # Mask full key, show preview only
+    # Only a hash of each key is stored, so there is nothing more than the preview to show.
     for k in keys:
-        full_key = k.pop("key", "")
-        k["key_preview"] = full_key[:7] + "..." + full_key[-4:] if len(full_key) > 11 else "..."
+        k.pop("key", None)
+        k.pop("key_hash", None)
+        k.setdefault("key_preview", "...")
     return keys
 
 
 @api_router.post("/dashboard/api-keys")
 async def create_api_key(request: ApiKeyCreateRequest):
     await check_count("api_keys", "active API keys", "MAX_API_KEYS_PER_WORKSPACE", 100, {"active": True})
-    raw_key = "mk_live_" + secrets.token_hex(20)
+    raw_key, key_fields = new_api_key("mk_live_")
     key_doc = {
         "id": str(uuid.uuid4()),
-        "key": raw_key,
+        **key_fields,
         "name": request.name.strip(),
         "active": True,
         "usage_count": 0,

@@ -250,6 +250,11 @@ changed, and `0` switches it off:
 
 Anyone can erase their own workspace under **Model & account → Delete my data**.
 
+The site has Terms and Privacy pages at `/terms` and `/privacy`, written for
+the service at remembermemory.live. If you open your own server to the public,
+edit `frontend/src/pages/Legal.jsx` and `frontend/src/lib/site.js` so they
+describe your service and name your contact address.
+
 If the server has no model key of its own, accounts must add theirs before the
 playground and the chat API work. Storing memories and reading them back needs
 no model.
