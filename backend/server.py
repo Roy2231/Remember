@@ -25,6 +25,7 @@ from benchmark_cases import BENCHMARK_CASES  # noqa: E402
 import auth  # noqa: E402
 import workspace  # noqa: E402
 import personal_model  # noqa: E402
+import security  # noqa: E402
 from store import Database  # noqa: E402
 
 logging.basicConfig(
@@ -43,6 +44,48 @@ WORKSPACE_COLLECTIONS = ("agents", "api_keys", "sessions", "chat_messages", "exe
 
 memory_system = MemorySystem()
 load_plugins()
+rate_limiter = security.RateLimiter()
+STATE_COOKIE = "remember_signin"
+
+
+def _limit(name, when_shared):
+    """A limit from the environment. Unset, it is ``when_shared`` on a server with sign-in and off otherwise."""
+    raw = os.environ.get(name, "")
+    try:
+        return max(int(raw), 0) if raw.strip() else (when_shared if auth.enabled() else 0)
+    except ValueError:
+        return when_shared if auth.enabled() else 0
+
+
+def client_address(request: Request):
+    forwarded = request.headers.get("x-forwarded-for", "")
+    return forwarded.split(",")[0].strip() or (request.client.host if request.client else "unknown")
+
+
+def check_rate(key, limit):
+    if not rate_limiter.allow(key, limit):
+        raise HTTPException(status_code=429, detail="Too many requests. Please wait a minute and try again.",
+                            headers={"Retry-After": "60"})
+
+
+async def check_count(collection, name, limit_env, default, query=None):
+    """Refuse to create one more of something once the workspace holds its limit."""
+    limit = _limit(limit_env, default)
+    if limit and await wdb[collection].count_documents(query or {}) >= limit:
+        raise HTTPException(status_code=403, detail=f"This workspace already has the most {name} allowed ({limit}).")
+
+
+def memory_room():
+    """How many more memories this workspace may store (None when there is no limit)."""
+    limit = _limit("MAX_MEMORIES_PER_WORKSPACE", 20000)
+    return max(limit - memory_system.count_memories(), 0) if limit else None
+
+
+def require_memory_room(wanted):
+    room = memory_room()
+    if room is not None and wanted > room:
+        raise HTTPException(status_code=403, detail=(
+            "This workspace has reached its memory limit. Delete some memories to store new ones."))
 
 def utcnow():
     return datetime.now(timezone.utc)
@@ -106,6 +149,7 @@ async def require_user(request: Request):
 async def enter_workspace(workspace_id):
     """Work on one account's data for the rest of the request, with that account's own model key if it saved one."""
     workspace.use(workspace_id)
+    check_rate(("workspace", workspace.current()), _limit("RATE_LIMIT_PER_MINUTE", 300))
     personal_model.activate(await wdb.settings.find_one({"id": personal_model.SETTING_ID}))
 
 
@@ -122,23 +166,26 @@ async def shared_used_today():
     return (doc or {}).get("count", 0)
 
 
-async def before_model_use():
+async def before_model_use(cost=1):
     """Call before anything that asks the language model. Accounts with their own key are never limited."""
     if llm.personal():
         return
     if not llm.available_models():
         raise HTTPException(status_code=400, detail=(
-            "No language model is set up. Add your own model key on the Model key page."
+            "No language model is set up. Add your own model key on the Model & account page."
             if personal_model.can_store() else
             "No language model is set up on this server. See the README for the settings."))
     limit = shared_daily_limit()
     if not limit or not auth.enabled():
         return
-    if await shared_used_today() >= limit:
+    used = await shared_used_today()
+    if used + cost > limit:
         raise HTTPException(status_code=429, detail=(
             f"You have used today's {limit} free requests on the shared model. "
-            "Add your own model key on the Model key page to keep going."))
-    await wdb.usage.update_one({"day": utcnow().date().isoformat()}, {"$inc": {"count": 1}}, upsert=True)
+            "Add your own model key on the Model & account page to keep going." if used >= limit else
+            f"This needs {cost} requests and you have {limit - used} of today's {limit} free requests left. "
+            "Add your own model key on the Model & account page to run it."))
+    await wdb.usage.update_one({"day": utcnow().date().isoformat()}, {"$inc": {"count": cost}}, upsert=True)
 
 
 api_router = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
@@ -200,25 +247,34 @@ async def auth_config():
 
 
 @api_router.get("/auth/github/login")
-async def github_login():
+async def github_login(request: Request):
     if not auth.enabled():
         raise HTTPException(status_code=404, detail="Sign-in is not switched on for this server")
-    return RedirectResponse(await auth.start_login(db), status_code=302)
+    check_rate(("signin", client_address(request)), 20)
+    url, state = await auth.start_login(db)
+    response = RedirectResponse(url, status_code=302)
+    # Remembers which browser began this sign-in (see auth.finish_login).
+    response.set_cookie(STATE_COOKIE, state, max_age=auth.STATE_MINUTES * 60, path="/api/auth", httponly=True,
+                        samesite="lax", secure=security.is_https(request.headers, request.url.scheme))
+    return response
 
 
 @api_router.get("/auth/github/callback")
-async def github_callback(code: str = "", state: str = ""):
+async def github_callback(request: Request, code: str = "", state: str = ""):
     if not auth.enabled():
         raise HTTPException(status_code=404, detail="Sign-in is not switched on for this server")
     try:
-        token = await auth.finish_login(db, code, state)
+        token = await auth.finish_login(db, code, state, request.cookies.get(STATE_COOKIE))
     except auth.SignInError as e:
-        return _back_to_site("error=" + quote(str(e)))
+        response = _back_to_site("error=" + quote(str(e)))
     except Exception:
         logger.exception("GitHub sign-in failed")
-        return _back_to_site("error=" + quote("Could not reach GitHub. Please try again."))
-    # In the fragment, so the token is never sent to a server or written to access logs.
-    return _back_to_site("token=" + token)
+        response = _back_to_site("error=" + quote("Could not reach GitHub. Please try again."))
+    else:
+        # In the fragment, so the token is never sent to a server or written to access logs.
+        response = _back_to_site("token=" + token)
+    response.delete_cookie(STATE_COOKIE, path="/api/auth")
+    return response
 
 
 @api_router.get("/auth/me")
@@ -231,6 +287,18 @@ async def auth_me(request: Request):
 @api_router.post("/auth/logout")
 async def logout(request: Request):
     await auth.sign_out(request, db)
+    return {"success": True}
+
+
+@api_router.delete("/account")
+async def delete_account(user=Depends(require_user)):
+    """Erase everything in the signed-in account's workspace and sign it out everywhere."""
+    if not user:
+        raise HTTPException(status_code=404, detail="There are no accounts on this server")
+    for name in WORKSPACE_COLLECTIONS:
+        await wdb[name].delete_many({})
+    memory_system.store.delete_everything()
+    await auth.sign_out_everywhere(db, user["id"])
     return {"success": True}
 
 
@@ -288,6 +356,7 @@ async def create_agent(req: AgentCreate):
     extractor_model = req.extractor_model or llm.default_extractor_model()
     if not llm.is_known_model(extractor_model):
         raise HTTPException(status_code=400, detail=f"Unknown model '{extractor_model}'")
+    await check_count("agents", "agents", "MAX_AGENTS_PER_WORKSPACE", 50)
     raw_key = "ak_" + secrets.token_hex(20)
     category = req.category if req.category in AGENT_CATEGORY_DEFAULTS else "general"
     agent = {
@@ -459,6 +528,9 @@ async def run_memory_pipeline(message, session_id, *, user_id=None, agent_id=Non
     except Exception as e:
         logger.error(f"Extraction error: {e}")
         extracted = []
+    room = memory_room()
+    if room is not None:
+        extracted = extracted[:room]
     trace.add("memory_extraction", "Memory Extraction", "extraction", {
         "extracted_count": len(extracted),
         "memories": extracted,
@@ -676,6 +748,7 @@ class V1ChatRequest(BaseModel):
 
 @api_router.post("/v1/memories")
 async def v1_store_memories(request: V1MemoryRequest, key_doc: dict = Depends(validate_api_key)):
+    require_memory_room(len(request.memories))
     stored = await memory_system.store_memories(
         request.memories, user_id=request.user_id, agent_id=key_doc.get("agent_id"))
     await _touch_user(request.user_id, memory_count=len(stored))
@@ -761,6 +834,7 @@ async def list_api_keys():
 
 @api_router.post("/dashboard/api-keys")
 async def create_api_key(request: ApiKeyCreateRequest):
+    await check_count("api_keys", "active API keys", "MAX_API_KEYS_PER_WORKSPACE", 100, {"active": True})
     raw_key = "mk_live_" + secrets.token_hex(20)
     key_doc = {
         "id": str(uuid.uuid4()),
@@ -835,6 +909,9 @@ async def hook_process_turn(request: HookProcessRequest, key_doc: dict = Depends
     agent = await _agent_for_key(key_doc) or {}
     extracted = await memory_system.extract_memories(
         request.message, request.response, model=agent.get("extractor_model"))
+    room = memory_room()
+    if room is not None:
+        extracted = extracted[:room]
     stored = await memory_system.store_memories(
         extracted, user_id=request.user_id, agent_id=key_doc.get("agent_id"))
     await _touch_user(request.user_id, memory_count=len(stored))
@@ -995,7 +1072,7 @@ async def _run_benchmark_case(tc):
 @api_router.post("/dashboard/eval/benchmark")
 async def run_benchmark():
     """Run simplified LoCoMo-style benchmark suite."""
-    await before_model_use()
+    await before_model_use(cost=len(BENCHMARK_CASES))
     overall_start = time.time()
     results = [await _run_benchmark_case(tc) for tc in BENCHMARK_CASES]
     passed_count = sum(1 for r in results if r.get("passed"))
@@ -1052,7 +1129,9 @@ def serve_site(app, directory):
 
 serve_site(app, os.environ.get("STATIC_DIR") or ROOT_DIR.parent / "frontend" / "build")
 
-# Nothing uses cookies, so credentialed CORS is not needed (and "*" origins forbid it).
+app.add_middleware(security.SecurityMiddleware)
+
+# API calls carry a token or key in a header, never a cookie, so credentialed CORS is not needed.
 cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,

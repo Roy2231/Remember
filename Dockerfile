@@ -5,7 +5,7 @@
 #
 # Then open http://localhost:8001. All data is in the /data volume.
 
-FROM node:20-slim AS site
+FROM node:22-slim AS site
 WORKDIR /site
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci

@@ -1,6 +1,6 @@
 # Everything the backend needs to run.
-fastapi==0.110.1
-uvicorn==0.25.0
+fastapi>=0.168,<1
+uvicorn>=0.58,<1
 httpx>=0.27
 python-dotenv>=1.0
 cryptography>=42

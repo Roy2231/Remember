@@ -12,7 +12,7 @@ tiny, covering only what the app uses:
     await db.agents.find({"owner_id": "u1"}).sort("created_at", -1).to_list(50)
     await db.agents.update_one({"id": "a1"}, {"$set": {"name": "Helper"}})
 
-Filters match fields by equality, or with ``{"$in": [...]}`` and
+Filters match fields by equality, or with ``{"$in": [...]}``, ``{"$lt": value}`` and
 ``{"$contains": "text"}`` (case-insensitive substring). Updates accept
 ``$set``, ``$inc`` and ``$setOnInsert``. Every document has a string ``_id``.
 """
@@ -61,6 +61,9 @@ def _where(query):
                         continue
                     clauses.append(f"{col} IN ({','.join('?' * len(values))})")
                     params.extend(values)
+                elif op == "$lt":
+                    clauses.append(f"{col} < ?")
+                    params.append(_bind(arg))
                 elif op == "$contains":
                     clauses.append(f"instr(lower({col}), lower(?)) > 0")
                     params.append(str(arg))

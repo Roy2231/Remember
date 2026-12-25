@@ -68,12 +68,16 @@ def _expired(doc):
 
 
 async def start_login(db):
-    """The GitHub URL to send the browser to."""
+    """Begin a sign-in. Returns the GitHub URL to send the browser to, and the state to keep in its cookie."""
+    now = _now().isoformat()
+    await db.oauth_states.delete_many({"expires_at": {"$lt": now}})
+    await db.auth_sessions.delete_many({"expires_at": {"$lt": now}})
     state = secrets.token_urlsafe(24)
     await db.oauth_states.insert_one({
         "state_hash": _hash(state), "expires_at": (_now() + timedelta(minutes=STATE_MINUTES)).isoformat()})
-    return AUTHORIZE_URL + "?" + urlencode({
+    url = AUTHORIZE_URL + "?" + urlencode({
         "client_id": os.environ["GITHUB_CLIENT_ID"], "state": state, "scope": "read:user"})
+    return url, state
 
 
 async def fetch_github_user(code):
@@ -94,8 +98,15 @@ async def fetch_github_user(code):
         return res.json()
 
 
-async def finish_login(db, code, state):
-    """Complete the GitHub redirect. Returns a new session token."""
+async def finish_login(db, code, state, browser_state):
+    """Complete the GitHub redirect. Returns a new session token.
+
+    ``browser_state`` is the state kept in the cookie of the browser that began
+    the sign-in. Requiring it to match stops someone from sending a victim a
+    link that would sign the victim in to the sender's account.
+    """
+    if not state or not browser_state or not secrets.compare_digest(state, browser_state):
+        raise SignInError("That sign-in link has expired. Please try again.")
     state_doc = await db.oauth_states.find_one({"state_hash": _hash(state or "")})
     # Deleting is what claims the state, so a replayed callback finds nothing to delete.
     claimed = (await db.oauth_states.delete_one({"state_hash": _hash(state or "")})).deleted_count
@@ -116,7 +127,7 @@ async def finish_login(db, code, state):
     }
     token = secrets.token_urlsafe(32)
     await db.auth_sessions.insert_one({
-        "token_hash": _hash(token), "user": user,
+        "token_hash": _hash(token), "user": user, "user_id": user["id"],
         "created_at": _now().isoformat(),
         "expires_at": (_now() + timedelta(days=_session_days())).isoformat(),
     })
@@ -142,6 +153,10 @@ async def current_user(request: Request, db):
         # Removing someone from GITHUB_ALLOWED_USERS takes effect straight away.
         raise HTTPException(status_code=401, detail="This account is no longer allowed")
     return doc["user"]
+
+
+async def sign_out_everywhere(db, user_id):
+    await db.auth_sessions.delete_many({"user_id": user_id})
 
 
 async def sign_out(request: Request, db):

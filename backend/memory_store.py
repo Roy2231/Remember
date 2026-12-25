@@ -88,6 +88,22 @@ class MemoryStore:
         self._conn.executemany(
             "DELETE FROM memory_sets WHERE name = ? AND member = ?", [(name, m) for m in members])
 
+    def delete_prefix(self, prefix):
+        """Remove every record and set whose name starts with ``prefix``."""
+        if not prefix:
+            raise ValueError("A prefix is required")
+        # A range instead of LIKE, so characters in the prefix are never treated as wildcards.
+        bounds = (prefix, prefix[:-1] + chr(ord(prefix[-1]) + 1))
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.execute("DELETE FROM memory_fields WHERE key >= ? AND key < ?", bounds)
+                self._conn.execute("DELETE FROM memory_sets WHERE name >= ? AND name < ?", bounds)
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            self._conn.execute("COMMIT")
+
     def pipeline(self):
         """Queue operations, then run them together with ``execute()``."""
         return _Pipeline(self)

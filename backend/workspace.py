@@ -151,6 +151,13 @@ class WorkspaceStore:
     def pipeline(self):
         return _Pipeline(self._s.pipeline())
 
+    def delete_everything(self):
+        """Remove all of the current workspace's memories. Not offered for the local workspace."""
+        ws = current()
+        if ws == LOCAL:
+            raise RuntimeError("The local workspace is not deleted this way")
+        self._s.delete_prefix(f"ws:{ws}:")
+
     def close(self):
         self._s.close()
 

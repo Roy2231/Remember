@@ -255,4 +255,4 @@ def test_clear_error_when_no_model_is_available(client, accounts, monkeypatch):
     monkeypatch.setattr(llm_module, "server_models", lambda: {})
     monkeypatch.setenv("SECRET_KEY", "s")
     res = client.post("/api/chat", json={"message": "hello", "session_id": "s"}, headers=accounts("alice"))
-    assert res.status_code == 400 and "Model key page" in res.json()["detail"]
+    assert res.status_code == 400 and "Model & account page" in res.json()["detail"]

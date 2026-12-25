@@ -88,6 +88,7 @@ def client(llm):
     """A TestClient on a completely fresh database and memory store."""
     server.db = Database()
     server.memory_system = MemorySystem()
+    server.rate_limiter.reset()
     with TestClient(server.app) as c:
         yield c
 

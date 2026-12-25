@@ -238,6 +238,18 @@ account's requests only.
 | `SECRET_KEY` | A long random value. Needed for accounts to save their own model key: keys are encrypted with it before they are stored. If you change it, saved keys stop working and have to be entered again |
 | `SHARED_MODEL_DAILY_LIMIT` | How many model-using requests a day each account may make on the server's own model key. `0` or unset means no limit. Accounts using their own key are never limited |
 
+A server with sign-in also protects itself from heavy use. Each limit can be
+changed, and `0` switches it off:
+
+| Variable | Default with sign-in | Purpose |
+| --- | --- | --- |
+| `RATE_LIMIT_PER_MINUTE` | 300 | Requests a minute for one account, dashboard and API together |
+| `MAX_MEMORIES_PER_WORKSPACE` | 20000 | Memories one account can store |
+| `MAX_AGENTS_PER_WORKSPACE` | 50 | Agents one account can create |
+| `MAX_API_KEYS_PER_WORKSPACE` | 100 | Active API keys one account can hold |
+
+Anyone can erase their own workspace under **Model & account → Delete my data**.
+
 If the server has no model key of its own, accounts must add theirs before the
 playground and the chat API work. Storing memories and reading them back needs
 no model.
@@ -268,6 +280,7 @@ backend/
   auth.py                Optional sign-in with GitHub
   workspace.py           Keeps each account's data apart
   personal_model.py      An account's own model key
+  security.py            Security headers, request size cap and rate limits
   store.py               Local SQLite store for agents, keys and traces
   demo.py                Runs everything in memory, no services needed
   benchmark_cases.py     Benchmark fixtures

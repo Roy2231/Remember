@@ -18,6 +18,31 @@ it. You should hear back within a week.
 - Leaking LLM keys, API keys or sign-in tokens.
 - Anything that lets a web page or outside party run code on the server.
 
+## What is built in
+
+- Each account's data is kept apart by workspace, enforced in one place for
+  every read and write (`backend/workspace.py`).
+- Sign-in tokens are random, stored only as hashes, and expire. A sign-in must
+  finish in the same browser that started it.
+- Accounts' own model keys are encrypted before they are stored and are never
+  sent back to the browser. They can only be used with a fixed list of model
+  services, so the server cannot be pointed at other addresses.
+- Every response carries headers that stop the site being framed and stop
+  scripts from anywhere but the site itself. API replies are never cached.
+- Requests over 1 MB are refused. With sign-in on there are limits on requests
+  a minute and on how much one account can store (see the README).
+- Anyone can erase their own workspace.
+
+## Known limits
+
+- API keys for Remember itself are stored as they are, not hashed, so that the
+  dashboard can show an agent's key again. Protect the database file.
+- Rate limits are counted in memory by one server process and start again when
+  it restarts.
+- Sign-in tokens live in the browser's local storage.
+- Memory text is passed to the language model as written. Do not treat a
+  model's reply as trusted instructions.
+
 ## Running it safely
 
 - Without sign-in, anyone who can reach the server has full access. Before

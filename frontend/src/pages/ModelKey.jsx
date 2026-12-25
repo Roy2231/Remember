@@ -1,8 +1,49 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
-import { api, errorMessage } from '@/lib/api';
+import { api, errorMessage, setToken } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { timeAgo } from '@/lib/format';
 import { Badge, Button, Card, ErrorNote, Field, Input, Loading, Page, PageHeader } from '@/components/ui';
+
+/** Erases the signed-in account's whole workspace. Only shown on servers with sign-in. */
+function DeleteAccount() {
+    const { user } = useAuth();
+    const [typed, setTyped] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    if (!user) return null;
+
+    const erase = async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        try {
+            await api.delete('/account');
+            setToken(null);
+            window.location.assign('/');
+        } catch (err) {
+            setError(errorMessage(err));
+            setBusy(false);
+        }
+    };
+
+    return (
+        <Card className="mt-6 p-5">
+            <div className="font-medium">Delete my data</div>
+            <p className="mt-1 text-sm text-muted">
+                Permanently erases everything in your workspace: agents, API keys, end users, sessions, traces, memories and
+                your saved model key. Your API keys stop working at once. This cannot be undone.
+            </p>
+            <form onSubmit={erase} className="mt-4 flex flex-wrap items-end gap-3">
+                <label className="min-w-[220px] flex-1">
+                    <span className="mb-1.5 block text-sm">Type <span className="font-mono">{user.login}</span> to confirm</span>
+                    <Input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" aria-label="Your GitHub username" />
+                </label>
+                <Button type="submit" variant="danger" loading={busy} disabled={typed.trim() !== user.login}>Delete everything</Button>
+            </form>
+            <div className="mt-3"><ErrorNote>{error}</ErrorNote></div>
+        </Card>
+    );
+}
 
 /** Which language model answers for this account: the server's shared one, or the account's own key. */
 export default function ModelKey() {
@@ -44,7 +85,7 @@ export default function ModelKey() {
     return (
         <Page>
             <PageHeader
-                title="Model key"
+                title="Model and account"
                 description="Remember uses a language model to score, write and extract memories. Add a key of your own and your requests run on your account with that service, with no daily limit here."
             />
 
@@ -117,6 +158,8 @@ export default function ModelKey() {
                     This server is not set up to store model keys. Whoever runs it sets the model in the server's settings (see the README).
                 </Card>
             )}
+
+            <DeleteAccount />
         </Page>
     );
 }
