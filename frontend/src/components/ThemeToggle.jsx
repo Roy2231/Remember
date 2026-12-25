@@ -9,17 +9,14 @@ const OPTIONS = [
 ];
 
 export default function ThemeToggle({ className }) {
-    const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'system');
+    const [theme, setTheme] = useState(() => { try { return localStorage.getItem('theme') || 'light'; } catch { return 'light'; } });
 
     const choose = (id) => {
         setTheme(id);
-        if (id === 'system') {
-            localStorage.removeItem('theme');
-            delete document.documentElement.dataset.theme;
-        } else {
-            localStorage.setItem('theme', id);
-            document.documentElement.dataset.theme = id;
-        }
+        // Light is the default, so "match system" is saved as a choice like the others.
+        try { localStorage.setItem('theme', id); } catch { /* private mode */ }
+        if (id === 'system') delete document.documentElement.dataset.theme;
+        else document.documentElement.dataset.theme = id;
     };
 
     return (
