@@ -66,7 +66,7 @@ function CreateAgent({ models, onCreated, onCancel }) {
                     <legend className="mb-1.5 text-sm font-medium">What should its memory favour?</legend>
                     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
                         {Object.entries(WEIGHT_PRESETS).map(([id, preset]) => (
-                            <label key={id} className={cx('cursor-pointer rounded-md border p-2.5', category === id ? 'border-accent bg-accent-soft' : 'border-line hover:bg-sunken')}>
+                            <label key={id} className={cx('cursor-pointer rounded-md border p-2.5', category === id ? 'border-accent-text bg-accent-soft' : 'border-line hover:bg-sunken')}>
                                 <input type="radio" name="category" value={id} checked={category === id} onChange={() => setCategory(id)} className="sr-only" />
                                 <span className="block text-sm font-medium">{preset.label}</span>
                                 <span className="block text-xs text-muted">{preset.hint}</span>
@@ -202,7 +202,7 @@ export default function Agents() {
                             <li key={a.id}>
                                 <button
                                     onClick={() => setSelected(a.id)}
-                                    className={cx('w-full rounded-lg border p-3 text-left transition-colors', a.id === selected ? 'border-accent bg-accent-soft' : 'border-line bg-surface hover:bg-sunken')}
+                                    className={cx('w-full rounded-lg border p-3 text-left transition-colors', a.id === selected ? 'border-accent-text bg-accent-soft' : 'border-line bg-surface hover:bg-sunken')}
                                 >
                                     <span className="block truncate text-sm font-medium">{a.name}</span>
                                     <span className="block text-xs text-muted">{WEIGHT_PRESETS[a.category]?.label || a.category} · {compact(a.api_calls)} calls</span>

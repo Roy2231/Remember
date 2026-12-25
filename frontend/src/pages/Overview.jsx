@@ -16,7 +16,7 @@ function Step({ done, title, body, to, cta }) {
                 <p className="text-sm text-muted">{body}</p>
             </div>
             {!done && to && (
-                <Link to={to} className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-accent hover:underline">
+                <Link to={to} className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-accent-text hover:underline">
                     {cta} <ArrowRight size={14} />
                 </Link>
             )}
@@ -78,7 +78,7 @@ export default function Overview() {
                     ) : (
                         <p className="mt-2 text-sm text-muted">Latency and memory-use figures appear here after the first chat turn.</p>
                     )}
-                    <Link to="/evaluation" className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-accent hover:underline">
+                    <Link to="/evaluation" className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-accent-text hover:underline">
                         Evaluation <ArrowRight size={14} />
                     </Link>
                 </Card>

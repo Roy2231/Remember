@@ -45,7 +45,7 @@ function Sidebar({ onNavigate }) {
                                         onClick={onNavigate}
                                         className={({ isActive }) => cx(
                                             'flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors',
-                                            isActive ? 'bg-accent-soft font-medium text-accent' : 'text-muted hover:bg-sunken hover:text-ink',
+                                            isActive ? 'bg-accent-soft font-medium text-accent-text' : 'text-muted hover:bg-sunken hover:text-ink',
                                         )}
                                     >
                                         <Icon size={16} />

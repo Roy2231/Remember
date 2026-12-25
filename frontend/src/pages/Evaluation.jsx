@@ -141,7 +141,7 @@ export default function Evaluation() {
                     <ul className="space-y-1.5">
                         {runs.map((r) => (
                             <li key={r.id}>
-                                <button onClick={() => setShownRun(r.id)} className={cx('w-full rounded-lg border p-3 text-left', r.id === shownRun ? 'border-accent bg-accent-soft' : 'border-line bg-surface hover:bg-sunken')}>
+                                <button onClick={() => setShownRun(r.id)} className={cx('w-full rounded-lg border p-3 text-left', r.id === shownRun ? 'border-accent-text bg-accent-soft' : 'border-line bg-surface hover:bg-sunken')}>
                                     <span className="num block text-sm font-medium">{r.passed}/{r.total_cases} passed</span>
                                     <span className="block text-xs text-muted">{timeAgo(r.timestamp)} · {ms(r.total_time_ms)}</span>
                                     <Bar value={r.passed} max={r.total_cases} className="bg-ok" />

@@ -37,7 +37,7 @@ export default function Landing() {
             <main className="mx-auto max-w-5xl px-5 pb-20 sm:px-8">
                 <section className="grid items-center gap-10 py-10 lg:grid-cols-2 lg:py-16">
                     <div>
-                        <p className="label text-accent">Open source · MIT</p>
+                        <p className="label text-accent-text">Open source · MIT</p>
                         <h1 className="mt-3 text-4xl font-semibold leading-tight tracking-tight sm:text-5xl">
                             Memory for AI agents that you can inspect.
                         </h1>
@@ -81,7 +81,7 @@ export default function Landing() {
                 <section className="mt-10 grid gap-4 sm:grid-cols-2">
                     {FEATURES.map(({ icon: Icon, title, body }) => (
                         <Card key={title} className="p-5">
-                            <Icon size={18} className="text-accent" />
+                            <Icon size={18} className="text-accent-text" />
                             <h2 className="mt-3 text-base font-semibold">{title}</h2>
                             <p className="mt-1 text-sm leading-relaxed text-muted">{body}</p>
                         </Card>

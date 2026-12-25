@@ -8,7 +8,7 @@ export default {
             colors: {
                 bg: v('bg'), surface: v('surface'), sunken: v('sunken'), line: v('line'),
                 ink: v('ink'), muted: v('muted'), faint: v('faint'),
-                accent: { DEFAULT: v('accent'), fg: v('accent-fg'), soft: v('accent-soft') },
+                accent: { DEFAULT: v('accent'), fg: v('accent-fg'), soft: v('accent-soft'), text: v('accent-text') },
                 ok: v('ok'), warn: v('warn'), bad: v('bad'),
                 sig: { relevance: v('sig-relevance'), recency: v('sig-recency'), frequency: v('sig-frequency'), feedback: v('sig-feedback') },
             },

@@ -34,7 +34,7 @@ connectors.register_source("postgres", load_postgres)`;
                 <li>
                     <h2 className="mb-2 text-base font-semibold">1. Point the tool at this server</h2>
                     <CodeBlock title="shell" code={setup} />
-                    <p className="mt-2 text-sm text-muted">No key yet? <Link to="/keys" className="font-medium text-accent hover:underline">Create one</Link>.</p>
+                    <p className="mt-2 text-sm text-muted">No key yet? <Link to="/keys" className="font-medium text-accent-text hover:underline">Create one</Link>.</p>
                 </li>
 
                 <li>
@@ -63,7 +63,7 @@ connectors.register_source("postgres", load_postgres)`;
                     </p>
                     <CodeBlock title="my_remember_plugin.py" code={custom} />
                     <p className="mt-2 text-sm text-muted">
-                        Full guide: <a href="https://github.com/Roy2231/remember/blob/main/docs/extending.md" className="font-medium text-accent hover:underline">docs/extending.md</a>
+                        Full guide: <a href="https://github.com/Roy2231/remember/blob/main/docs/extending.md" className="font-medium text-accent-text hover:underline">docs/extending.md</a>
                     </p>
                 </li>
             </ol>

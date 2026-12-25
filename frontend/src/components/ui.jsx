@@ -28,7 +28,7 @@ export function Button({ variant = 'secondary', size = 'md', loading, className,
     );
 }
 
-const FIELD = 'w-full rounded-md border border-line bg-surface px-3 text-sm text-ink placeholder:text-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20';
+const FIELD = 'w-full rounded-md border border-line bg-surface px-3 text-sm text-ink placeholder:text-faint focus:border-accent-text focus:outline-none focus:ring-2 focus:ring-accent/20';
 
 export function Input({ className, ...props }) {
     return <input className={cx(FIELD, 'h-9', className)} {...props} />;
@@ -54,7 +54,7 @@ export function Card({ className, children, ...props }) {
 
 const BADGE_TONES = {
     neutral: 'bg-sunken text-muted',
-    accent: 'bg-accent-soft text-accent',
+    accent: 'bg-accent-soft text-accent-text',
     ok: 'bg-ok/10 text-ok',
     warn: 'bg-warn/10 text-warn',
     bad: 'bg-bad/10 text-bad',
@@ -177,7 +177,7 @@ export function Tabs({ tabs, value, onChange, className }) {
                     onClick={() => onChange(tab.id)}
                     className={cx(
                         '-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors',
-                        value === tab.id ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink',
+                        value === tab.id ? 'border-accent-text text-ink' : 'border-transparent text-muted hover:text-ink',
                     )}
                 >
                     {tab.label}

@@ -98,7 +98,7 @@ export default function Users() {
                                 <li key={u.user_id}>
                                     <button
                                         onClick={() => setSelected(u.user_id)}
-                                        className={cx('w-full rounded-lg border p-3 text-left', u.user_id === selected ? 'border-accent bg-accent-soft' : 'border-line bg-surface hover:bg-sunken')}
+                                        className={cx('w-full rounded-lg border p-3 text-left', u.user_id === selected ? 'border-accent-text bg-accent-soft' : 'border-line bg-surface hover:bg-sunken')}
                                     >
                                         <span className="block truncate font-mono text-sm font-medium">{u.user_id}</span>
                                         <span className="block text-xs text-muted">{compact(u.memory_count)} {u.memory_count === 1 ? 'memory' : 'memories'} · seen {timeAgo(u.last_seen)}</span>

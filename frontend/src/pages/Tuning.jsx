@@ -43,7 +43,7 @@ export default function Tuning() {
                     <div className="mt-3 flex flex-wrap gap-1.5">
                         {Object.entries(WEIGHT_PRESETS).map(([id, p]) => (
                             <button key={id} onClick={() => choosePreset(id)} title={p.hint}
-                                className={cx('rounded-md border px-2.5 py-1 text-sm', preset === id ? 'border-accent bg-accent-soft font-medium text-accent' : 'border-line text-muted hover:bg-sunken')}>
+                                className={cx('rounded-md border px-2.5 py-1 text-sm', preset === id ? 'border-accent-text bg-accent-soft font-medium text-accent-text' : 'border-line text-muted hover:bg-sunken')}>
                                 {p.label}
                             </button>
                         ))}

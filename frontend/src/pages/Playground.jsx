@@ -21,7 +21,7 @@ function Sessions({ sessions, current, onSelect, onCreate, onDelete }) {
                             onClick={() => onSelect(s.id)}
                             className={cx('w-full rounded-md px-2 py-1.5 text-left', s.id === current ? 'bg-accent-soft' : 'hover:bg-sunken')}
                         >
-                            <span className={cx('block truncate text-sm', s.id === current ? 'font-medium text-accent' : 'text-ink')}>{s.name}</span>
+                            <span className={cx('block truncate text-sm', s.id === current ? 'font-medium text-accent-text' : 'text-ink')}>{s.name}</span>
                             <span className="block text-xs text-muted">{s.message_count} turn{s.message_count === 1 ? '' : 's'} · {timeAgo(s.last_activity)}</span>
                         </button>
                         <button
@@ -48,7 +48,7 @@ function Turn({ turn, selected, onSelect }) {
                 <div className="whitespace-pre-wrap rounded-2xl rounded-bl-sm border border-line bg-surface px-3.5 py-2 text-sm leading-relaxed">{turn.response}</div>
                 <button
                     onClick={() => onSelect(turn)}
-                    className={cx('mt-1 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs', selected ? 'bg-accent-soft text-accent' : 'text-muted hover:text-ink')}
+                    className={cx('mt-1 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs', selected ? 'bg-accent-soft text-accent-text' : 'text-muted hover:text-ink')}
                 >
                     <Brain size={12} />
                     {turn.used_memories?.length || 0} used

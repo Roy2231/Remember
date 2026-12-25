@@ -61,7 +61,7 @@ function Stage({ node, slowest, last }) {
     return (
         <li className="relative pl-6">
             {!last && <span className="absolute left-[5px] top-4 h-full w-px bg-line" />}
-            <span className="absolute left-0 top-1.5 h-[11px] w-[11px] rounded-full border-2 border-accent bg-surface" />
+            <span className="absolute left-0 top-1.5 h-[11px] w-[11px] rounded-full border-2 border-accent-text bg-surface" />
             <button onClick={() => setOpen(!open)} className="group flex w-full items-start gap-2 pb-4 text-left" aria-expanded={open}>
                 <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1 text-sm font-medium">
