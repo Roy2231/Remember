@@ -11,8 +11,12 @@ service answers is decided by configuration, not code:
 
 A model id is either a catalog name such as ``"gpt-4o-mini"`` or the explicit
 form ``"<provider>:<model>"`` such as ``"ollama:llama3.2"``.
+
+On a shared server an account can bring its own key (personal_model.py). While
+one is in use for a request, it is the only model that request can call.
 """
 import os
+from contextvars import ContextVar
 
 from .base import LLMError, LLMProvider
 from .http_providers import AnthropicProvider, GeminiProvider, OpenAICompatibleProvider
@@ -20,7 +24,7 @@ from .http_providers import AnthropicProvider, GeminiProvider, OpenAICompatibleP
 __all__ = [
     "LLMError", "LLMProvider", "register_provider", "get_provider", "providers",
     "available_models", "is_known_model", "default_model", "default_extractor_model",
-    "resolve", "complete",
+    "resolve", "complete", "use_personal", "personal", "server_models",
 ]
 
 # Well-known models, offered when their vendor is reachable.
@@ -37,6 +41,19 @@ PREFERRED_DEFAULT = "gpt-4o-mini"
 PREFERRED_EXTRACTOR = "claude-sonnet-4.5"
 
 _providers = {}
+
+# (provider, model, label) for the account's own key, or None to use the server's providers.
+_personal = ContextVar("remember_personal_model", default=None)
+PERSONAL_PREFIX = "own:"
+
+
+def use_personal(provider, model=None, label=None):
+    """Answer this request's calls with ``provider`` and ``model``. Pass None to stop."""
+    _personal.set((provider, model, label or model) if provider else None)
+
+
+def personal():
+    return _personal.get()
 
 
 def register_provider(provider):
@@ -62,6 +79,14 @@ def _usable(name):
 
 def available_models():
     """{model_id: {"provider", "model", "label"}} for everything that can be called right now."""
+    own = _personal.get()
+    if own:
+        return {PERSONAL_PREFIX + own[1]: {"provider": "own", "model": own[1], "label": own[2]}}
+    return server_models()
+
+
+def server_models():
+    """The models reachable with the server's own configuration, whoever is asking."""
     models = {}
     for key, cfg in CATALOG.items():
         if _usable(cfg["provider"]):
@@ -87,12 +112,16 @@ def is_known_model(model_id):
         return False
     if model_id in available_models():
         return True
+    if _personal.get():
+        return False
     name, _, model = model_id.partition(":")
     return bool(model) and _usable(name)
 
 
 def default_model():
     """The model used when none is asked for: REMEMBER_DEFAULT_MODEL, else the first available."""
+    if _personal.get():
+        return PERSONAL_PREFIX + _personal.get()[1]
     configured = os.environ.get("REMEMBER_DEFAULT_MODEL", "")
     if is_known_model(configured):
         return configured
@@ -103,6 +132,8 @@ def default_model():
 
 
 def default_extractor_model():
+    if _personal.get():
+        return default_model()
     configured = os.environ.get("REMEMBER_EXTRACTOR_MODEL", "")
     if is_known_model(configured):
         return configured
@@ -113,6 +144,9 @@ def default_extractor_model():
 
 def resolve(model_id=None):
     """Turn a model id into ``(provider, model_name)``. Unknown ids fall back to the default."""
+    own = _personal.get()
+    if own:
+        return own[0], own[1]
     for candidate in (model_id, default_model()):
         if not candidate:
             continue

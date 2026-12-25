@@ -136,13 +136,17 @@ The button reads `render.yaml` and creates one web service from the
    `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and `GITHUB_ALLOWED_USERS` while
    creating the service (see [Sign-in](#sign-in)). The callback URL for your
    GitHub OAuth app is `https://<your-service>.onrender.com/api/auth/github/callback`.
-   If you leave these empty, anyone on the internet can use the server and
-   spend your model credits.
+   If you leave all three empty, there is no sign-in and anyone on the internet
+   shares one open workspace. Leave only `GITHUB_ALLOWED_USERS` empty to let
+   anyone with a GitHub account sign up for a private workspace (see
+   [Running it for many people](#running-it-for-many-people)).
 2. **Add a language model key.** The blueprint is set up for Gemma 26B, an open
    model, through [OpenRouter](https://openrouter.ai): paste your OpenRouter key
    as `LLM_API_KEY` while creating the service. To use another model, change the
    `LLM_` values in the service's **Environment** tab, or remove them and set
-   `OPENAI_API_KEY` or another provider key instead.
+   `OPENAI_API_KEY` or another provider key instead. Every account shares this
+   key, up to `SHARED_MODEL_DAILY_LIMIT` requests a day each (5 in the
+   blueprint), and can add a key of its own to go past that.
 3. **Decide about storage.** Render's free plan has no permanent disk, so all
    data is erased whenever the service restarts or goes to sleep. To keep data,
    switch to a paid plan and enable the `disk` lines in `render.yaml`.
@@ -217,8 +221,34 @@ With sign-in on, the dashboard and playground need a signed-in user and the HTTP
 API needs an API key. Remember reads only the person's public GitHub profile. It
 asks for no access to repositories or email and does not keep GitHub's token.
 
+### Running it for many people
+
+With sign-in on, every GitHub account gets its own private workspace: its own
+agents, API keys, end users, sessions, traces and memories. An account cannot
+list, read, change or delete anything in another account's workspace, and an API
+key only reaches the workspace it was created in. Leave `GITHUB_ALLOWED_USERS`
+empty to let anyone with a GitHub account sign up.
+
+Each account can also bring its own language model key on the **Model key**
+page (OpenRouter, OpenAI, Groq or Google AI Studio). That key is used for that
+account's requests only.
+
+| Variable | Purpose |
+| --- | --- |
+| `SECRET_KEY` | A long random value. Needed for accounts to save their own model key: keys are encrypted with it before they are stored. If you change it, saved keys stop working and have to be entered again |
+| `SHARED_MODEL_DAILY_LIMIT` | How many model-using requests a day each account may make on the server's own model key. `0` or unset means no limit. Accounts using their own key are never limited |
+
+If the server has no model key of its own, accounts must add theirs before the
+playground and the chat API work. Storing memories and reading them back needs
+no model.
+
+Data created while sign-in was off belongs to the single local workspace and is
+not shown to signed-in accounts.
+
 ## Who can see what
 
+- With sign-in on, each account only sees its own workspace. Everything below
+  applies inside one workspace.
 - An API request only reads, scores, ages and reuses memories that belong to the
   `user_id` in that request.
 - An agent's key only sees memories stored through that agent, and uses that
@@ -236,6 +266,8 @@ backend/
   connectors/            Data-source connectors and the import CLI
   plugins.py             Loads third-party plugins
   auth.py                Optional sign-in with GitHub
+  workspace.py           Keeps each account's data apart
+  personal_model.py      An account's own model key
   store.py               Local SQLite store for agents, keys and traces
   demo.py                Runs everything in memory, no services needed
   benchmark_cases.py     Benchmark fixtures

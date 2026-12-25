@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
-    Bot, BookOpen, FlaskConical, Gauge, KeyRound, LayoutDashboard, LogOut, Menu, SlidersHorizontal, Upload, Users, X,
+    Bot, BookOpen, Cpu, FlaskConical, Gauge, KeyRound, LayoutDashboard, LogOut, Menu, SlidersHorizontal, Upload, Users, X,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import Logo from '@/components/Logo';
@@ -17,6 +17,7 @@ const NAV = [
         { to: '/agents', label: 'Agents', icon: Bot },
         { to: '/keys', label: 'API keys', icon: KeyRound },
         { to: '/users', label: 'End users', icon: Users },
+        { to: '/model', label: 'Model key', icon: Cpu },
     ] },
     { heading: 'Quality', items: [
         { to: '/tuning', label: 'Score tuning', icon: SlidersHorizontal },

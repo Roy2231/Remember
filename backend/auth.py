@@ -7,8 +7,10 @@ server has no authentication at all, which suits local use.
 When it is on:
 
 * the dashboard and playground need a signed-in GitHub user
-* ``GITHUB_ALLOWED_USERS`` (comma-separated usernames) limits who may sign in
-* the V1 API needs an API key
+* every account gets its own private workspace (see workspace.py)
+* ``GITHUB_ALLOWED_USERS`` (comma-separated usernames) limits who may sign in;
+  left empty, anyone with a GitHub account can sign up
+* the V1 API needs an API key, which reaches the workspace it was created in
 
 Remember only asks GitHub who the person is. It requests no access to their
 repositories or email and does not keep the GitHub access token. A sign-in is
@@ -42,7 +44,7 @@ def enabled():
 
 def warn_if_open_to_everyone():
     if enabled() and not allowed_users():
-        logger.warning("GITHUB_ALLOWED_USERS is empty: anyone with a GitHub account can sign in")
+        logger.warning("GITHUB_ALLOWED_USERS is empty: anyone with a GitHub account can sign up for a workspace")
 
 
 def allowed_users():

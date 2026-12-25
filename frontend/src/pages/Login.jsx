@@ -32,7 +32,7 @@ export default function Login() {
             <Link to="/" className="mb-6"><Logo className="text-lg" /></Link>
             <Card className="w-full max-w-sm p-6">
                 <h1 className="text-lg font-semibold">Sign in</h1>
-                <p className="mt-1 text-sm text-muted">This server asks you to sign in with your GitHub account.</p>
+                <p className="mt-1 text-sm text-muted">Sign in with your GitHub account. You get your own private workspace: your agents, keys and memories are visible only to you.</p>
                 <div className="mt-5 space-y-4">
                     <ErrorNote>{error}</ErrorNote>
                     <a

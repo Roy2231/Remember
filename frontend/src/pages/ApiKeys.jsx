@@ -37,7 +37,7 @@ export default function ApiKeys() {
 
     return (
         <Page>
-            <PageHeader title="API keys" description="Keys identify your apps, scripts and coding tools. They are required when sign-in is switched on and optional otherwise. A revoked key stops working. Send one in the X-API-Key header." />
+            <PageHeader title="API keys" description="Keys connect your apps, scripts and coding tools to your workspace. They are required when sign-in is switched on and optional otherwise. A revoked key stops working. Send one in the X-API-Key header." />
 
             <Card className="mb-6 p-5">
                 <form onSubmit={create} className="flex flex-wrap items-end gap-3">

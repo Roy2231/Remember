@@ -23,6 +23,8 @@ from plugins import load_plugins  # noqa: E402
 from memory_system import MemorySystem, MemoryStoreUnavailable, DEFAULT_THRESHOLD  # noqa: E402
 from benchmark_cases import BENCHMARK_CASES  # noqa: E402
 import auth  # noqa: E402
+import workspace  # noqa: E402
+import personal_model  # noqa: E402
 from store import Database  # noqa: E402
 
 logging.basicConfig(
@@ -33,6 +35,11 @@ logger = logging.getLogger(__name__)
 
 # Agents, keys, sessions and traces: one SQLite file, no server to run.
 db = Database(os.environ.get("DATABASE_PATH") or ROOT_DIR / "remember.db")
+
+# The same store, narrowed to the workspace of the current request.
+wdb = workspace.WorkspaceDatabase(lambda: db)
+WORKSPACE_COLLECTIONS = ("agents", "api_keys", "sessions", "chat_messages", "executions", "users", "benchmark_runs",
+                         "settings", "usage")
 
 memory_system = MemorySystem()
 load_plugins()
@@ -55,6 +62,7 @@ async def lifespan(app: FastAPI):
         await db.chat_messages.create_index(["session_id", "timestamp"])
         await db.users.create_index("user_id")
         await db.auth_sessions.create_index("token_hash")
+        await workspace.adopt_unowned(db, WORKSPACE_COLLECTIONS)
     except Exception as e:
         logger.warning(f"Could not create indexes: {e}")
     yield
@@ -69,11 +77,68 @@ PUBLIC_PREFIXES = ("/api/auth/", "/api/v1/")
 
 
 async def require_user(request: Request):
-    """Dependency for every route: a signed-in GitHub user, when sign-in is switched on."""
+    """Dependency for every route: who is asking, and so whose workspace they get.
+
+    With sign-in on, each GitHub account has its own workspace. With it off
+    there is one workspace for the whole server.
+    """
     path = request.url.path
-    if not auth.enabled() or path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES):
+    llm.use_personal(None)
+    if not auth.enabled():
+        await enter_workspace(workspace.LOCAL)
         return None
-    return await auth.current_user(request, db)
+    # Nothing can be read or written until a sign-in or an API key says whose data it is.
+    workspace.require_explicit()
+    if path.startswith(PUBLIC_PREFIXES):
+        return None
+    if path in PUBLIC_PATHS:
+        # Open to everyone, but someone who is signed in gets the answer for their own account.
+        try:
+            await enter_workspace((await auth.current_user(request, db))["id"])
+        except HTTPException:
+            pass
+        return None
+    user = await auth.current_user(request, db)
+    await enter_workspace(user["id"])
+    return user
+
+
+async def enter_workspace(workspace_id):
+    """Work on one account's data for the rest of the request, with that account's own model key if it saved one."""
+    workspace.use(workspace_id)
+    personal_model.activate(await wdb.settings.find_one({"id": personal_model.SETTING_ID}))
+
+
+def shared_daily_limit():
+    """How many model-using requests a day each account may make on the server's own key (0 = no limit)."""
+    try:
+        return max(int(os.environ.get("SHARED_MODEL_DAILY_LIMIT", "0")), 0)
+    except ValueError:
+        return 0
+
+
+async def shared_used_today():
+    doc = await wdb.usage.find_one({"day": utcnow().date().isoformat()})
+    return (doc or {}).get("count", 0)
+
+
+async def before_model_use():
+    """Call before anything that asks the language model. Accounts with their own key are never limited."""
+    if llm.personal():
+        return
+    if not llm.available_models():
+        raise HTTPException(status_code=400, detail=(
+            "No language model is set up. Add your own model key on the Model key page."
+            if personal_model.can_store() else
+            "No language model is set up on this server. See the README for the settings."))
+    limit = shared_daily_limit()
+    if not limit or not auth.enabled():
+        return
+    if await shared_used_today() >= limit:
+        raise HTTPException(status_code=429, detail=(
+            f"You have used today's {limit} free requests on the shared model. "
+            "Add your own model key on the Model key page to keep going."))
+    await wdb.usage.update_one({"day": utcnow().date().isoformat()}, {"$inc": {"count": 1}}, upsert=True)
 
 
 api_router = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
@@ -169,6 +234,53 @@ async def logout(request: Request):
     return {"success": True}
 
 
+# ── An account's own model key (see personal_model.py) ─────────────
+
+class ModelKeyRequest(BaseModel):
+    provider: str = Field(max_length=40)
+    model: str = Field(min_length=1, max_length=200)
+    api_key: str = Field(min_length=8, max_length=400)
+
+
+@api_router.get("/settings/model")
+async def get_model_setting():
+    own = personal_model.describe(await wdb.settings.find_one({"id": personal_model.SETTING_ID}))
+    limit = shared_daily_limit() if auth.enabled() else 0
+    return {
+        "can_store": personal_model.can_store(),
+        "providers": [{"id": k, "label": v["label"], "example_model": v["example_model"], "keys_url": v["keys_url"]}
+                      for k, v in personal_model.PROVIDERS.items()],
+        # Only reported when it is really in use (it is ignored if it can no longer be decrypted).
+        "own": own if llm.personal() else None,
+        "shared": {"available": bool(llm.server_models()), "daily_limit": limit,
+                   "used_today": await shared_used_today() if limit else 0},
+    }
+
+
+@api_router.put("/settings/model")
+async def save_model_setting(req: ModelKeyRequest):
+    if not personal_model.can_store():
+        raise HTTPException(status_code=400, detail="This server is not set up to store model keys (SECRET_KEY is missing).")
+    if req.provider not in personal_model.PROVIDERS:
+        raise HTTPException(status_code=400, detail="Unknown provider")
+    model, api_key = req.model.strip(), req.api_key.strip()
+    # Try the key once, so a typo is caught here and not in the middle of a chat.
+    try:
+        await personal_model.provider_for(req.provider, api_key).complete(
+            model=model, system="Reply with the single word: ok", prompt="ok")
+    except llm.LLMError as e:
+        raise HTTPException(status_code=400, detail=f"That key and model did not work: {str(e)[:300]}")
+    doc = personal_model.to_document(req.provider, model, api_key, now_iso())
+    await wdb.settings.update_one({"id": personal_model.SETTING_ID}, {"$set": doc}, upsert=True)
+    return personal_model.describe(doc)
+
+
+@api_router.delete("/settings/model")
+async def delete_model_setting():
+    await wdb.settings.delete_one({"id": personal_model.SETTING_ID})
+    return {"success": True}
+
+
 # ── Agent Endpoints ────────────────────────────────────────────────
 
 @api_router.post("/agents")
@@ -190,9 +302,9 @@ async def create_agent(req: AgentCreate):
         "user_count": 0,
         "created_at": now_iso(),
     }
-    await db.agents.insert_one(dict(agent))
+    await wdb.agents.insert_one(dict(agent))
     # Also create an API key entry for this agent
-    await db.api_keys.insert_one({
+    await wdb.api_keys.insert_one({
         "id": str(uuid.uuid4()), "key": raw_key, "name": f"Agent: {agent['name']}",
         "active": True, "usage_count": 0, "agent_id": agent["id"],
         "created_at": now_iso(), "last_used": None,
@@ -202,9 +314,9 @@ async def create_agent(req: AgentCreate):
 
 @api_router.get("/agents")
 async def list_agents():
-    agents = await db.agents.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    agents = await wdb.agents.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
     # Enrich with API usage — one query for all agents instead of one per agent.
-    key_docs = await db.api_keys.find(
+    key_docs = await wdb.api_keys.find(
         {"agent_id": {"$in": [a["id"] for a in agents]}}, {"_id": 0, "agent_id": 1, "usage_count": 1}
     ).to_list(len(agents) or 1)
     usage = {k["agent_id"]: k.get("usage_count", 0) for k in key_docs}
@@ -215,16 +327,16 @@ async def list_agents():
 
 @api_router.delete("/agents/{agent_id}")
 async def delete_agent(agent_id: str):
-    result = await db.agents.delete_one({"id": agent_id})
+    result = await wdb.agents.delete_one({"id": agent_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Agent not found")
-    await db.api_keys.delete_many({"agent_id": agent_id})
+    await wdb.api_keys.delete_many({"agent_id": agent_id})
     return {"success": True}
 
 
 @api_router.get("/agents/{agent_id}")
 async def get_agent(agent_id: str):
-    agent = await db.agents.find_one({"id": agent_id}, {"_id": 0})
+    agent = await wdb.agents.find_one({"id": agent_id}, {"_id": 0})
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found")
     # Enrich with live stats
@@ -272,6 +384,7 @@ async def run_memory_pipeline(message, session_id, *, user_id=None, agent_id=Non
     The scope (user_id / agent_id, or the playground pool) is applied to every stage so
     one end user's memories are never retrieved, aged or reused for another.
     """
+    await before_model_use()
     scope = {"user_id": user_id, "agent_id": agent_id, "playground_only": playground}
     trace = _Trace()
 
@@ -322,7 +435,7 @@ async def run_memory_pipeline(message, session_id, *, user_id=None, agent_id=Non
     # Final LLM response
     trace.start()
     try:
-        history = await db.chat_messages.find(
+        history = await wdb.chat_messages.find(
             {"session_id": session_id}, {"_id": 0}
         ).sort("timestamp", -1).limit(10).to_list(10)
         history.reverse()
@@ -389,8 +502,8 @@ async def run_memory_pipeline(message, session_id, *, user_id=None, agent_id=Non
     if agent_id:
         execution["agent_id"] = agent_id
         chat_msg["agent_id"] = agent_id
-    await db.executions.insert_one(dict(execution))
-    await db.chat_messages.insert_one(dict(chat_msg))
+    await wdb.executions.insert_one(dict(execution))
+    await wdb.chat_messages.insert_one(dict(chat_msg))
 
     return chat_msg, stored
 
@@ -399,12 +512,12 @@ async def run_memory_pipeline(message, session_id, *, user_id=None, agent_id=Non
 
 @api_router.get("/sessions")
 async def get_sessions():
-    return await db.sessions.find({}, {"_id": 0}).sort("last_activity", -1).to_list(100)
+    return await wdb.sessions.find({}, {"_id": 0}).sort("last_activity", -1).to_list(100)
 
 
 @api_router.post("/sessions")
 async def create_session():
-    count = await db.sessions.count_documents({})
+    count = await wdb.sessions.count_documents({})
     now = now_iso()
     session = {
         "id": f"sess-{uuid.uuid4().hex[:8]}",
@@ -413,15 +526,15 @@ async def create_session():
         "created_at": now,
         "last_activity": now,
     }
-    await db.sessions.insert_one(dict(session))
+    await wdb.sessions.insert_one(dict(session))
     return session
 
 
 @api_router.delete("/sessions/{session_id}")
 async def delete_session(session_id: str):
-    await db.sessions.delete_one({"id": session_id})
-    await db.chat_messages.delete_many({"session_id": session_id})
-    await db.executions.delete_many({"session_id": session_id})
+    await wdb.sessions.delete_one({"id": session_id})
+    await wdb.chat_messages.delete_many({"session_id": session_id})
+    await wdb.executions.delete_many({"session_id": session_id})
     return {"success": True}
 
 
@@ -431,14 +544,14 @@ async def chat(request: ChatRequest):
 
     # Auto-create or update session
     now = now_iso()
-    if await db.sessions.find_one({"id": request.session_id}, {"_id": 0}):
-        await db.sessions.update_one(
+    if await wdb.sessions.find_one({"id": request.session_id}, {"_id": 0}):
+        await wdb.sessions.update_one(
             {"id": request.session_id},
             {"$inc": {"message_count": 1}, "$set": {"last_activity": now}},
         )
     else:
-        count = await db.sessions.count_documents({})
-        await db.sessions.insert_one({
+        count = await wdb.sessions.count_documents({})
+        await wdb.sessions.insert_one({
             "id": request.session_id,
             "name": f"Session {count + 1}",
             "message_count": 1,
@@ -486,7 +599,7 @@ async def toggle_memory(memory_id: str):
 
 @api_router.get("/execution/{execution_id}")
 async def get_execution(execution_id: str):
-    execution = await db.executions.find_one({"id": execution_id}, {"_id": 0})
+    execution = await wdb.executions.find_one({"id": execution_id}, {"_id": 0})
     if not execution:
         raise HTTPException(status_code=404, detail="Execution not found")
     return execution
@@ -497,7 +610,7 @@ async def get_chat_history(session_id: Optional[str] = None):
     query = {}
     if session_id:
         query["session_id"] = session_id
-    return await db.chat_messages.find(query, {"_id": 0}).sort("timestamp", 1).to_list(100)
+    return await wdb.chat_messages.find(query, {"_id": 0}).sort("timestamp", 1).to_list(100)
 
 
 # ── API keys ─────────────────────────────────────────────
@@ -513,6 +626,7 @@ async def validate_api_key(request: Request):
     if not api_key:
         if auth.enabled():
             raise HTTPException(status_code=401, detail="API key required in X-API-Key header")
+        await enter_workspace(workspace.LOCAL)
         return {}
     key_doc = await db.api_keys.find_one_and_update(
         {"key": api_key, "active": True},
@@ -521,6 +635,8 @@ async def validate_api_key(request: Request):
     )
     if not key_doc:
         raise HTTPException(status_code=401, detail="Invalid or revoked API key")
+    # The key decides whose data this request works on.
+    await enter_workspace(key_doc.pop(workspace.FIELD, None))
     return key_doc
 
 
@@ -529,7 +645,7 @@ async def _agent_for_key(key_doc):
     agent_id = key_doc.get("agent_id")
     if not agent_id:
         return None
-    return await db.agents.find_one({"id": agent_id}, {"_id": 0})
+    return await wdb.agents.find_one({"id": agent_id}, {"_id": 0})
 
 
 async def _touch_user(user_id, **increments):
@@ -539,7 +655,7 @@ async def _touch_user(user_id, **increments):
     increments = {k: v for k, v in increments.items() if v}
     if increments:
         update["$inc"] = increments
-    await db.users.update_one({"user_id": user_id}, update, upsert=True)
+    await wdb.users.update_one({"user_id": user_id}, update, upsert=True)
 
 
 # ── V1 Integration Endpoints (API key required) ───────────────────
@@ -593,13 +709,13 @@ async def v1_get_user_memories(user_id: str, key_doc: dict = Depends(validate_ap
 @api_router.get("/dashboard/stats")
 async def dashboard_stats():
     return {
-        "total_users": await db.users.count_documents({}),
+        "total_users": await wdb.users.count_documents({}),
         "total_memories": memory_system.count_memories(),
-        "total_sessions": await db.sessions.count_documents({}),
-        "total_chats": await db.chat_messages.count_documents({}),
-        "total_executions": await db.executions.count_documents({}),
-        "total_api_keys": await db.api_keys.count_documents({"active": True}),
-        "total_api_calls": await db.api_keys.sum("usage_count"),
+        "total_sessions": await wdb.sessions.count_documents({}),
+        "total_chats": await wdb.chat_messages.count_documents({}),
+        "total_executions": await wdb.executions.count_documents({}),
+        "total_api_keys": await wdb.api_keys.count_documents({"active": True}),
+        "total_api_calls": await wdb.api_keys.sum("usage_count"),
     }
 
 
@@ -608,7 +724,7 @@ async def dashboard_users(search: Optional[str] = None):
     query = {}
     if search:
         query["user_id"] = {"$contains": search}
-    users = await db.users.find(query, {"_id": 0}).sort("last_seen", -1).to_list(200)
+    users = await wdb.users.find(query, {"_id": 0}).sort("last_seen", -1).to_list(200)
     # Enrich with live memory counts
     counts = memory_system.count_memories_for_users([u.get("user_id", "") for u in users])
     for u in users:
@@ -618,14 +734,14 @@ async def dashboard_users(search: Optional[str] = None):
 
 @api_router.get("/dashboard/users/{user_id}")
 async def dashboard_user_detail(user_id: str):
-    user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    user = await wdb.users.find_one({"user_id": user_id}, {"_id": 0})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     return {
         "user": user,
         "memories": memory_system.get_memories_for_user(user_id),
-        "chats": await db.chat_messages.find({"user_id": user_id}, {"_id": 0}).sort("timestamp", -1).to_list(50),
-        "executions": await db.executions.find({"user_id": user_id}, {"_id": 0}).sort("timestamp", -1).to_list(20),
+        "chats": await wdb.chat_messages.find({"user_id": user_id}, {"_id": 0}).sort("timestamp", -1).to_list(50),
+        "executions": await wdb.executions.find({"user_id": user_id}, {"_id": 0}).sort("timestamp", -1).to_list(20),
     }
 
 
@@ -635,7 +751,7 @@ class ApiKeyCreateRequest(BaseModel):
 
 @api_router.get("/dashboard/api-keys")
 async def list_api_keys():
-    keys = await db.api_keys.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    keys = await wdb.api_keys.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
     # Mask full key, show preview only
     for k in keys:
         full_key = k.pop("key", "")
@@ -655,13 +771,13 @@ async def create_api_key(request: ApiKeyCreateRequest):
         "created_at": now_iso(),
         "last_used": None,
     }
-    await db.api_keys.insert_one(dict(key_doc))
+    await wdb.api_keys.insert_one(dict(key_doc))
     return {"id": key_doc["id"], "key": raw_key, "name": key_doc["name"], "created_at": key_doc["created_at"]}
 
 
 @api_router.delete("/dashboard/api-keys/{key_id}")
 async def revoke_api_key(key_id: str):
-    result = await db.api_keys.update_one({"id": key_id}, {"$set": {"active": False}})
+    result = await wdb.api_keys.update_one({"id": key_id}, {"$set": {"active": False}})
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="API key not found")
     return {"success": True}
@@ -684,6 +800,7 @@ class HookProcessRequest(BaseModel):
 @api_router.post("/v1/hook/context")
 async def hook_get_context(request: HookContextRequest, key_doc: dict = Depends(validate_api_key)):
     """Return memory-augmented system prompt for a message."""
+    await before_model_use()
     agent = await _agent_for_key(key_doc) or {}
     agent_id = key_doc.get("agent_id")
 
@@ -714,6 +831,7 @@ async def hook_get_context(request: HookContextRequest, key_doc: dict = Depends(
 @api_router.post("/v1/hook/process")
 async def hook_process_turn(request: HookProcessRequest, key_doc: dict = Depends(validate_api_key)):
     """Extract and store memories from a conversation turn."""
+    await before_model_use()
     agent = await _agent_for_key(key_doc) or {}
     extracted = await memory_system.extract_memories(
         request.message, request.response, model=agent.get("extractor_model"))
@@ -758,7 +876,7 @@ def _latency_summary(values):
 @api_router.get("/dashboard/eval/metrics")
 async def eval_metrics():
     """Aggregate latency and quality metrics from execution traces."""
-    executions = await db.executions.find({}, {"_id": 0}).sort("timestamp", -1).to_list(200)
+    executions = await wdb.executions.find({}, {"_id": 0}).sort("timestamp", -1).to_list(200)
 
     node_latencies = {}
     total_durations = []
@@ -877,6 +995,7 @@ async def _run_benchmark_case(tc):
 @api_router.post("/dashboard/eval/benchmark")
 async def run_benchmark():
     """Run simplified LoCoMo-style benchmark suite."""
+    await before_model_use()
     overall_start = time.time()
     results = [await _run_benchmark_case(tc) for tc in BENCHMARK_CASES]
     passed_count = sum(1 for r in results if r.get("passed"))
@@ -891,14 +1010,14 @@ async def run_benchmark():
         "total_time_ms": round((time.time() - overall_start) * 1000, 1),
         "results": results,
     }
-    await db.benchmark_runs.insert_one(dict(run))
+    await wdb.benchmark_runs.insert_one(dict(run))
     return run
 
 
 @api_router.get("/dashboard/eval/benchmark/results")
 async def get_benchmark_results():
     """Get recent benchmark run results."""
-    return await db.benchmark_runs.find({}, {"_id": 0}).sort("timestamp", -1).to_list(10)
+    return await wdb.benchmark_runs.find({}, {"_id": 0}).sort("timestamp", -1).to_list(10)
 
 
 app.include_router(api_router)

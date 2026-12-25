@@ -9,6 +9,7 @@ import Playground from '@/pages/Playground';
 import Agents from '@/pages/Agents';
 import Users from '@/pages/Users';
 import ApiKeys from '@/pages/ApiKeys';
+import ModelKey from '@/pages/ModelKey';
 import Evaluation from '@/pages/Evaluation';
 import Tuning from '@/pages/Tuning';
 import ImportData from '@/pages/ImportData';
@@ -35,6 +36,7 @@ export default function App() {
                         <Route path="/agents" element={<Agents />} />
                         <Route path="/users" element={<Users />} />
                         <Route path="/keys" element={<ApiKeys />} />
+                        <Route path="/model" element={<ModelKey />} />
                         <Route path="/evaluation" element={<Evaluation />} />
                         <Route path="/tuning" element={<Tuning />} />
                         <Route path="/import" element={<ImportData />} />

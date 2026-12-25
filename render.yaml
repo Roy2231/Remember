@@ -2,11 +2,15 @@
 # https://render.com/deploy?repo=https://github.com/Roy2231/remember
 #
 # Read "Deploy on Render" in the README first. In short:
-#   * A Render address is public, so switch on GitHub sign-in (the three
-#     GITHUB_ values below). Left empty, anyone on the internet can use it.
+#   * A Render address is public, so switch on GitHub sign-in (GITHUB_CLIENT_ID
+#     and GITHUB_CLIENT_SECRET). Every account then gets a private workspace.
+#     Leave GITHUB_ALLOWED_USERS empty to let anyone with a GitHub account sign
+#     up, or list usernames to keep the server to yourself.
 #   * The model is Gemma 26B, an open model, through OpenRouter. Render asks
 #     for LLM_API_KEY: paste your OpenRouter key. To use another model, change
-#     the three LLM_ values in the service's Environment tab.
+#     the three LLM_ values in the service's Environment tab. Each account may
+#     make SHARED_MODEL_DAILY_LIMIT requests a day on this key, and can add a
+#     key of its own on the Model key page to go past that.
 #   * The free plan has no permanent storage: all data is erased whenever the
 #     service restarts or goes to sleep. To keep data, change the plan and
 #     remove the "#" from the disk lines.
@@ -33,6 +37,11 @@ services:
         value: custom:google/gemma-4-26b-a4b-it:free
       - key: LLM_API_KEY
         sync: false
+      - key: SHARED_MODEL_DAILY_LIMIT
+        value: "5"
+      # Encrypts the model keys that accounts save. Render picks a random value.
+      - key: SECRET_KEY
+        generateValue: true
     # plan: starter
     # disk:
     #   name: remember-data

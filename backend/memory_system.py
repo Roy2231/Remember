@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 import llm
 from memory_store import MemoryStore, StoreError
+from workspace import WorkspaceStore
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,8 @@ class MemorySystem:
         if store is None:
             default_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "remember.db")
             store = MemoryStore(os.environ.get("DATABASE_PATH") or default_path)
-        self.store = store
+        # Every key is kept apart per workspace (see workspace.py).
+        self.store = WorkspaceStore(store)
 
     # ── LLM helpers ────────────────────────────────────────────────
 

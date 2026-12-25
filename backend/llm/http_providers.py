@@ -87,6 +87,24 @@ class OpenAICompatibleProvider(_HttpProvider):
         return text
 
 
+class PersonalProvider(OpenAICompatibleProvider):
+    """An OpenAI-compatible service reached with one account's own key (see personal_model.py)."""
+
+    def __init__(self, base_url, api_key, transport=None):
+        super().__init__("own", transport=transport)
+        self._fixed_base_url = base_url.rstrip("/")
+        self._fixed_key = api_key
+
+    def _key(self):
+        return self._fixed_key
+
+    def _base_url(self):
+        return self._fixed_base_url
+
+    def is_configured(self):
+        return True
+
+
 class AnthropicProvider(_HttpProvider):
     name = "anthropic"
 
